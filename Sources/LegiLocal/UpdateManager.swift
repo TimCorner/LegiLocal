@@ -621,29 +621,58 @@ final class UpdateManager: ObservableObject {
         TARGET_APP="$3"
         TEMP_DIR="$4"
         BACKUP_APP="$TEMP_DIR/LegiLocal_backup.app"
+        TARGET_EXEC="$TARGET_APP/Contents/MacOS/LegiLocal"
 
-        # Attend la fermeture de l'ancienne instance (max 15s)
-        for _ in $(seq 1 60); do
+        # 1. Attend la fermeture propre de l'ancienne instance (max 8s)
+        for _ in $(seq 1 32); do
             if ! kill -0 "$APP_PID" 2>/dev/null; then
                 break
             fi
             sleep 0.25
         done
 
-        # Sauvegarde temporaire pour pouvoir restaurer en cas d'erreur
+        # 2. Si le PID est encore vivant, termine-le proprement puis force si nécessaire
+        if kill -0 "$APP_PID" 2>/dev/null; then
+            kill -TERM "$APP_PID" 2>/dev/null || true
+            for _ in $(seq 1 8); do
+                if ! kill -0 "$APP_PID" 2>/dev/null; then
+                    break
+                fi
+                sleep 0.25
+            done
+        fi
+        if kill -0 "$APP_PID" 2>/dev/null; then
+            kill -KILL "$APP_PID" 2>/dev/null || true
+            sleep 0.25
+        fi
+
+        # 3. Ferme toute autre instance encore ouverte du même exécutable (sans se tuer soi-même)
+        for OTHER_PID in $(pgrep -f "$TARGET_EXEC" 2>/dev/null || true); do
+            if [ "$OTHER_PID" != "$$" ]; then
+                kill -TERM "$OTHER_PID" 2>/dev/null || true
+            fi
+        done
+        sleep 0.3
+        for OTHER_PID in $(pgrep -f "$TARGET_EXEC" 2>/dev/null || true); do
+            if [ "$OTHER_PID" != "$$" ]; then
+                kill -KILL "$OTHER_PID" 2>/dev/null || true
+            fi
+        done
+
+        # 4. Sauvegarde temporaire et remplacement du bundle
         if [ -e "$TARGET_APP" ]; then
             mv "$TARGET_APP" "$BACKUP_APP" || exit 1
         fi
 
         if mv "$NEW_APP" "$TARGET_APP"; then
             /usr/bin/xattr -cr "$TARGET_APP" 2>/dev/null || true
-            /usr/bin/open -n "$TARGET_APP"
+            /usr/bin/open "$TARGET_APP"
             rm -rf "$TEMP_DIR"
         else
             if [ -e "$BACKUP_APP" ]; then
                 mv "$BACKUP_APP" "$TARGET_APP" || true
             fi
-            /usr/bin/open -n "$TARGET_APP"
+            /usr/bin/open "$TARGET_APP"
             rm -rf "$TEMP_DIR"
             exit 1
         fi
@@ -679,8 +708,19 @@ final class UpdateManager: ObservableObject {
             return
         }
 
-        try? await Task.sleep(nanoseconds: 250_000_000)
+        // Ferme d'abord la sheet modale pour que AppKit accepte la fermeture immédiate de l'app.
+        isUpdateSheetOpen = false
+        for window in NSApp.windows {
+            for sheet in window.sheets {
+                window.endSheet(sheet)
+            }
+        }
+
+        try? await Task.sleep(nanoseconds: 150_000_000)
         NSApp.terminate(nil)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+            exit(0)
+        }
     }
 
     nonisolated private static func locateAppBundle(in directory: URL) -> URL? {

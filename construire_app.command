@@ -131,6 +131,11 @@ echo "✅ Bundle prêt : $(pwd)/$APP_DIR"
 if [ "${SKIP_DEPLOY:-0}" != "1" ]; then
   if [ -w "/Applications" ]; then
     echo "Déploiement vers /Applications/LegiLocal.app..."
+    # Ferme proprement toute instance en cours avant de remplacer le bundle
+    for RUNNING_PID in $(pgrep -f "/Applications/LegiLocal.app/Contents/MacOS/LegiLocal" 2>/dev/null || true); do
+      kill -TERM "$RUNNING_PID" 2>/dev/null || true
+    done
+    sleep 0.3
     rm -rf "/Applications/LegiLocal.app"
     cp -R "$APP_DIR" "/Applications/LegiLocal.app"
     xattr -cr "/Applications/LegiLocal.app"
@@ -179,8 +184,8 @@ fi
 
 if [ "${NO_OPEN:-0}" != "1" ]; then
   if [ -d "/Applications/LegiLocal.app" ]; then
-    open -n "/Applications/LegiLocal.app"
+    open "/Applications/LegiLocal.app"
   else
-    open -n "$APP_DIR"
+    open "$APP_DIR"
   fi
 fi
