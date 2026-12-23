@@ -350,6 +350,86 @@ struct AppHomeView: View {
                         .clipShape(RoundedRectangle(cornerRadius: LegiTheme.radius, style: .continuous))
                     }
                     .frame(maxWidth: 960)
+
+                    // Proposition C — Ligne minimaliste centrée (version & mises à jour)
+                    VStack(spacing: 12) {
+                        Rectangle()
+                            .fill(LegiTheme.border(scheme))
+                            .frame(height: 1)
+
+                        HStack(spacing: 8) {
+                            Text("LégiLocal v\(app.updater.currentVersion)")
+                                .font(.system(size: 12, weight: .bold, design: .monospaced))
+                                .foregroundColor(.primary)
+
+                            Text("·")
+                                .font(.system(size: 12))
+                                .foregroundColor(.secondary)
+
+                            if case .checking = app.updater.phase {
+                                HStack(spacing: 5) {
+                                    ProgressView()
+                                        .controlSize(.mini)
+                                    Text("Vérification…")
+                                        .font(.system(size: 12))
+                                        .foregroundColor(.secondary)
+                                }
+                            } else if let rel = app.updater.availableRelease {
+                                Text("MAJ \(rel.version) disponible")
+                                    .font(.system(size: 12, weight: .bold))
+                                    .foregroundColor(LegiTheme.accent(scheme))
+
+                                Text("·")
+                                    .font(.system(size: 12))
+                                    .foregroundColor(.secondary)
+
+                                Button("Installer maintenant") {
+                                    app.updater.openUpdatePopupIfAvailable()
+                                }
+                                .buttonStyle(.plain)
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundColor(LegiTheme.accent(scheme))
+                            } else if case .failed = app.updater.phase {
+                                Text("Hors ligne")
+                                    .font(.system(size: 12))
+                                    .foregroundColor(.secondary)
+
+                                Text("·")
+                                    .font(.system(size: 12))
+                                    .foregroundColor(.secondary)
+
+                                Button("Réessayer") {
+                                    app.updater.checkForUpdates(manual: true)
+                                }
+                                .buttonStyle(.plain)
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundColor(LegiTheme.accent(scheme))
+                            } else {
+                                HStack(spacing: 5) {
+                                    Circle()
+                                        .fill(LegiTheme.vigueurFg(scheme))
+                                        .frame(width: 6, height: 6)
+                                    Text("À jour")
+                                        .font(.system(size: 12))
+                                        .foregroundColor(.secondary)
+                                }
+
+                                Text("·")
+                                    .font(.system(size: 12))
+                                    .foregroundColor(.secondary)
+
+                                Button("Vérifier les mises à jour") {
+                                    app.updater.checkForUpdates(manual: true)
+                                }
+                                .buttonStyle(.plain)
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundColor(LegiTheme.accent(scheme))
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .center)
+                    }
+                    .frame(maxWidth: 960)
+                    .padding(.top, 18)
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.horizontal, 36)
