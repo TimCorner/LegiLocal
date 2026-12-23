@@ -10,11 +10,11 @@ struct VersionsPanelView: View {
             HStack {
                 HStack(spacing: 6) {
                     Text("VERSIONS")
-                        .font(.system(size: 11, weight: .bold))
+                        .font(.system(size: app.fsz(11), weight: .bold))
                         .tracking(0.5)
                         .foregroundColor(.secondary)
                     Text("\(detail.versions.count)")
-                        .font(.system(size: 10.5, weight: .bold))
+                        .font(.system(size: app.fsz(10.5), weight: .bold))
                         .padding(.horizontal, 6)
                         .padding(.vertical, 1.5)
                         .background(LegiTheme.accentSoft(scheme))
@@ -52,17 +52,17 @@ struct VersionsPanelView: View {
                                 StatusBadgeView(etat: ver.etat)
                                 Spacer()
                                 Text("Art. \(ver.num)")
-                                    .font(.system(size: 11))
+                                    .font(.system(size: app.fsz(11)))
                                     .foregroundColor(.secondary)
                             }
 
                             Text("Du \(LegiFormatters.formatDateFr(ver.dateDebut)) au \(finLabel)")
-                                .font(.system(size: 12.5, weight: .semibold))
+                                .font(.system(size: app.fsz(12.5), weight: .semibold))
                                 .fixedSize(horizontal: false, vertical: true)
 
                             if !ver.modifier.isEmpty {
                                 Text(ver.modifier)
-                                    .font(.system(size: 11.5))
+                                    .font(.system(size: app.fsz(11.5)))
                                     .foregroundColor(.secondary)
                                     .lineLimit(3)
                             }
@@ -72,7 +72,7 @@ struct VersionsPanelView: View {
                                     app.toggleDiff(compareWithVersionId: ver.id)
                                 } label: {
                                     Label("Comparer", systemImage: "arrow.left.arrow.right")
-                                        .font(.system(size: 11, weight: .semibold))
+                                        .font(.system(size: app.fsz(11), weight: .semibold))
                                 }
                                 .buttonStyle(.bordered)
                                 .controlSize(.mini)
@@ -118,7 +118,7 @@ struct VersionsPanelView: View {
                 .padding(.bottom, 24)
             }
         }
-        .frame(width: 275)
+        .frame(width: (275 * min(CGFloat(app.uiScale), 1.25)).rounded())
         .background(LegiTheme.surface(scheme))
         .overlay(alignment: .leading) {
             Rectangle().fill(LegiTheme.border(scheme)).frame(width: 1)

@@ -8,7 +8,7 @@ struct SidebarView: View {
         VStack(spacing: 0) {
             HStack {
                 Text(activeCodeTitleUpper)
-                    .font(.system(size: 11, weight: .bold))
+                    .font(.system(size: app.fsz(11), weight: .bold))
                     .tracking(0.5)
                     .foregroundColor(.secondary)
                     .lineLimit(1)
@@ -34,11 +34,11 @@ struct SidebarView: View {
             // Filter box
             HStack(spacing: 6) {
                 Image(systemName: "line.3.horizontal.decrease")
-                    .font(.system(size: 11))
+                    .font(.system(size: app.fsz(11)))
                     .foregroundColor(.secondary)
                 TextField("Filtrer le sommaire...", text: $app.sidebarFilter)
                     .textFieldStyle(.plain)
-                    .font(.system(size: 12))
+                    .font(.system(size: app.fsz(12)))
                 if !app.sidebarFilter.isEmpty {
                     Button { app.sidebarFilter = "" } label: {
                         Image(systemName: "xmark.circle.fill")
@@ -64,7 +64,7 @@ struct SidebarView: View {
                     let roots = app.childSections(of: app.activeCodeId)
                     if roots.isEmpty {
                         Text("Aucune section pour cette date.")
-                            .font(.system(size: 12))
+                            .font(.system(size: app.fsz(12)))
                             .foregroundColor(.secondary)
                             .padding(12)
                     } else {
@@ -77,7 +77,7 @@ struct SidebarView: View {
                 .padding(.bottom, 24)
             }
         }
-        .frame(width: 280)
+        .frame(width: (280 * min(CGFloat(app.uiScale), 1.25)).rounded())
         .background(LegiTheme.surface(scheme))
         .overlay(alignment: .trailing) {
             Rectangle().fill(LegiTheme.border(scheme)).frame(width: 1)
@@ -127,7 +127,7 @@ private struct SectionTreeNodeView: View {
                     .buttonStyle(.plain)
 
                     Text(section.titre)
-                        .font(.system(size: 12.5, weight: isActive ? .semibold : .regular))
+                        .font(.system(size: app.fsz(12.5), weight: isActive ? .semibold : .regular))
                         .foregroundColor(isActive ? LegiTheme.accent(scheme) : .primary)
                         .opacity(isAbrogated ? 0.58 : 1.0)
                         .fixedSize(horizontal: false, vertical: true)

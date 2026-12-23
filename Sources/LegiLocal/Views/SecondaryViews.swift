@@ -33,6 +33,9 @@ struct AppHomeView: View {
     }
 
     var body: some View {
+        let s = CGFloat(app.uiScale)
+        let contentMaxWidth = (960 * min(s, 1.25)).rounded()
+
         ScrollView {
             VStack(spacing: 0) {
                 // Zone supérieure blanche centrée (1C-3)
@@ -43,20 +46,20 @@ struct AppHomeView: View {
                         Color.gray.opacity(0.28)
                         LegiTheme.rougeMarianne
                     }
-                    .frame(width: 34, height: 4)
-                    .padding(.bottom, 12)
+                    .frame(width: (34 * min(s, 1.25)).rounded(), height: 4)
+                    .padding(.bottom, 12 * min(s, 1.2))
 
                     Text("LégiLocal")
-                        .font(.system(size: 30, weight: .heavy))
+                        .font(app.homeFont(30, weight: .heavy, editorial: true))
                         .tracking(-0.6)
 
                     Text("Vos codes officiels français, hors ligne et annotables.")
-                        .font(.system(size: 13.5))
+                        .font(app.homeFont(13.5, editorial: true))
                         .foregroundColor(.secondary)
                         .padding(.top, 4)
 
-                    // Badge 1C-3 centré sous le sous-titre (date de MAJ de la base)
-                    if let info = app.dbInfo {
+                    // Badge 1C-3 centré sous le sous-titre (masqué en mode lecture concentrée)
+                    if !app.isFocusMode, let info = app.dbInfo {
                         Button {
                             app.isDbSheetOpen = true
                         } label: {
@@ -75,50 +78,50 @@ struct AppHomeView: View {
                     HStack(spacing: 0) {
                         TextField("Rechercher un article (1240, 121-3) ou une notion dans tous les codes...", text: $vm.searchText)
                             .textFieldStyle(.plain)
-                            .font(.system(size: 13))
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 10)
+                            .font(.system(size: app.fsz(13)))
+                            .padding(.horizontal, 14 * min(s, 1.2))
+                            .padding(.vertical, 10 * min(s, 1.2))
                             .onSubmit { launchGlobalSearch() }
 
                         Button {
                             launchGlobalSearch()
                         } label: {
                             Text("Rechercher")
-                                .font(.system(size: 13, weight: .bold))
-                                .padding(.horizontal, 18)
+                                .font(.system(size: app.fsz(13), weight: .bold))
+                                .padding(.horizontal, 18 * min(s, 1.2))
                                 .frame(maxHeight: .infinity)
                                 .background(LegiTheme.accent(scheme))
                                 .foregroundColor(scheme == .dark ? .black : .white)
                         }
                         .buttonStyle(.plain)
                     }
-                    .frame(maxWidth: 520)
-                    .frame(height: 38)
+                    .frame(maxWidth: (520 * min(s, 1.25)).rounded())
+                    .frame(height: (38 * s).rounded())
                     .background(LegiTheme.canvas(scheme))
                     .overlay(
                         RoundedRectangle(cornerRadius: LegiTheme.radius, style: .continuous)
                             .stroke(LegiTheme.accent(scheme), lineWidth: 1.5)
                     )
                     .clipShape(RoundedRectangle(cornerRadius: LegiTheme.radius, style: .continuous))
-                    .padding(.top, 18)
-                    .padding(.bottom, 28)
+                    .padding(.top, 18 * min(s, 1.2))
+                    .padding(.bottom, 28 * min(s, 1.2))
 
                     // Grille des codes disponibles + carte Gérer les codes
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: 14)], spacing: 14) {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: (220 * min(s, 1.22)).rounded()), spacing: (14 * s).rounded())], spacing: (14 * s).rounded()) {
                         ForEach(displayedCodes) { code in
                             let stat = app.dbInfo?.perCode.first(where: { $0.id == code.id })
                             let stripe = stripeColor(for: code.id)
 
-                            VStack(alignment: .leading, spacing: 12) {
+                            VStack(alignment: .leading, spacing: 12 * min(s, 1.2)) {
                                 VStack(alignment: .leading, spacing: 6) {
                                     HStack(alignment: .top, spacing: 6) {
                                         Text(code.titre)
-                                            .font(.system(size: 15.5, weight: .heavy))
+                                            .font(app.homeFont(15.5, weight: .heavy, editorial: true))
                                             .foregroundColor(.primary)
                                             .lineLimit(2)
                                         Spacer()
                                         Text(code.titreCourt)
-                                            .font(.system(size: 10, weight: .bold))
+                                            .font(.system(size: app.fsz(10), weight: .bold))
                                             .padding(.horizontal, 6)
                                             .padding(.vertical, 2)
                                             .background(LegiTheme.vigueurBg(scheme))
@@ -127,21 +130,21 @@ struct AppHomeView: View {
                                     }
                                     if let st = stat {
                                         Text("\(st.totalVersions) versions enregistrées")
-                                            .font(.system(size: 12))
+                                            .font(app.homeFont(12, editorial: true))
                                             .foregroundColor(.secondary)
                                     } else {
                                         Text("Disponible hors ligne")
-                                            .font(.system(size: 12))
+                                            .font(app.homeFont(12, editorial: true))
                                             .foregroundColor(.secondary)
                                     }
                                 }
 
                                 Text("Ouvrir le code →")
-                                    .font(.system(size: 12, weight: .bold))
+                                    .font(.system(size: app.fsz(12), weight: .bold))
                                     .foregroundColor(LegiTheme.accent(scheme))
                             }
-                            .padding(16)
-                            .frame(maxWidth: .infinity, minHeight: 112, alignment: .topLeading)
+                            .padding((16 * min(s, 1.2)).rounded())
+                            .frame(maxWidth: .infinity, minHeight: (112 * s).rounded(), alignment: .topLeading)
                             .background(LegiTheme.canvas(scheme))
                             .overlay(alignment: .leading) {
                                 Rectangle().fill(stripe).frame(width: 4)
@@ -167,18 +170,18 @@ struct AppHomeView: View {
                         // Carte "+ Gérer les codes"
                         VStack(spacing: 6) {
                             Image(systemName: "plus")
-                                .font(.system(size: 18, weight: .bold))
+                                .font(.system(size: app.fsz(18), weight: .bold))
                                 .foregroundColor(LegiTheme.accent(scheme))
                             Text("Gérer les codes")
-                                .font(.system(size: 13, weight: .bold))
+                                .font(.system(size: app.fsz(13), weight: .bold))
                                 .foregroundColor(LegiTheme.accent(scheme))
                             Text("Importer CPC, CPP, Commerce, Travail…")
-                                .font(.system(size: 11.5))
+                                .font(.system(size: app.fsz(11.5)))
                                 .foregroundColor(.secondary)
                                 .multilineTextAlignment(.center)
                         }
-                        .padding(16)
-                        .frame(maxWidth: .infinity, minHeight: 112)
+                        .padding((16 * min(s, 1.2)).rounded())
+                        .frame(maxWidth: .infinity, minHeight: (112 * s).rounded())
                         .background(LegiTheme.surface(scheme))
                         .overlay(
                             RoundedRectangle(cornerRadius: LegiTheme.radius, style: .continuous)
@@ -191,7 +194,7 @@ struct AppHomeView: View {
                             app.isDbSheetOpen = true
                         }
                     }
-                    .frame(maxWidth: 960)
+                    .frame(maxWidth: contentMaxWidth)
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.horizontal, 36)
@@ -199,157 +202,178 @@ struct AppHomeView: View {
                 .padding(.bottom, 30)
                 .background(LegiTheme.canvas(scheme))
 
-                // Bande basse 2 colonnes (Récemment consultés & Favoris / dernières notes)
-                VStack {
-                    HStack(alignment: .top, spacing: 16) {
-                        // Colonne gauche : Récemment consultés
-                        VStack(alignment: .leading, spacing: 10) {
-                            Text("RÉCEMMENT CONSULTÉS")
-                                .font(.system(size: 10.5, weight: .bold))
-                                .tracking(0.6)
-                                .foregroundColor(.secondary)
-
-                            if app.recentArticles.isEmpty {
-                                Text("Les derniers articles que vous consultez apparaîtront ici pour une reprise rapide.")
-                                    .font(.system(size: 12.5))
+                // Bande basse 2 colonnes (masquées en mode lecture concentrée) + bandeau version
+                VStack(spacing: 0) {
+                    if !app.isFocusMode {
+                        HStack(alignment: .top, spacing: (16 * min(s, 1.2)).rounded()) {
+                            // Colonne gauche : Récemment consultés
+                            VStack(alignment: .leading, spacing: 10) {
+                                Text("RÉCEMMENT CONSULTÉS")
+                                    .font(.system(size: app.fsz(10.5), weight: .bold))
+                                    .tracking(0.6)
                                     .foregroundColor(.secondary)
-                                    .padding(.vertical, 6)
-                            } else {
-                                VStack(spacing: 0) {
-                                    ForEach(Array(app.recentArticles.prefix(4))) { rec in
-                                        HStack {
-                                            Text("Art. \(rec.num)")
-                                                .font(.system(size: 12.5, weight: .bold))
-                                                .foregroundColor(LegiTheme.accent(scheme))
-                                            Text("(\(rec.codeCourt))")
-                                                .font(.system(size: 11.5))
-                                                .foregroundColor(.secondary)
-                                            Spacer()
-                                            Image(systemName: "arrow.right")
-                                                .font(.system(size: 10.5))
-                                                .foregroundColor(.secondary.opacity(0.7))
-                                        }
-                                        .padding(.vertical, 8)
-                                        .contentShape(Rectangle())
-                                        .onTapGesture {
-                                            app.openArticle(id: rec.articleId, forceNewTab: AppState.isCommandClick)
-                                        }
-                                        .contextMenu {
-                                            Button("Ouvrir dans un nouvel onglet") {
-                                                app.openArticle(id: rec.articleId, forceNewTab: true)
+
+                                if app.recentArticles.isEmpty {
+                                    Text("Les derniers articles que vous consultez apparaîtront ici pour une reprise rapide.")
+                                        .font(app.homeFont(12.5, editorial: true))
+                                        .foregroundColor(.secondary)
+                                        .padding(.vertical, 6)
+                                } else {
+                                    VStack(spacing: 0) {
+                                        ForEach(Array(app.recentArticles.prefix(4))) { rec in
+                                            HStack {
+                                                Text("Art. \(rec.num)")
+                                                    .font(app.homeFont(12.5, weight: .bold, editorial: true))
+                                                    .foregroundColor(LegiTheme.accent(scheme))
+                                                Text("(\(rec.codeCourt))")
+                                                    .font(.system(size: app.fsz(11.5)))
+                                                    .foregroundColor(.secondary)
+                                                Spacer()
+                                                Image(systemName: "arrow.right")
+                                                    .font(.system(size: app.fsz(10.5)))
+                                                    .foregroundColor(.secondary.opacity(0.7))
                                             }
-                                            Button("Ouvrir côte à côte") {
-                                                app.openInSplitView(articleId: rec.articleId)
+                                            .padding(.vertical, 8 * min(s, 1.15))
+                                            .contentShape(Rectangle())
+                                            .onTapGesture {
+                                                app.openArticle(id: rec.articleId, forceNewTab: AppState.isCommandClick)
                                             }
-                                        }
-                                        if rec.id != app.recentArticles.prefix(4).last?.id {
-                                            Divider()
+                                            .contextMenu {
+                                                Button("Ouvrir dans un nouvel onglet") {
+                                                    app.openArticle(id: rec.articleId, forceNewTab: true)
+                                                }
+                                                Button("Ouvrir côte à côte") {
+                                                    app.openInSplitView(articleId: rec.articleId)
+                                                }
+                                            }
+                                            if rec.id != app.recentArticles.prefix(4).last?.id {
+                                                Divider()
+                                            }
                                         }
                                     }
                                 }
                             }
-                        }
-                        .padding(16)
-                        .frame(maxWidth: .infinity, minHeight: 165, alignment: .topLeading)
-                        .background(LegiTheme.canvas(scheme))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: LegiTheme.radius, style: .continuous)
-                                .stroke(LegiTheme.border(scheme), lineWidth: 1)
-                        )
-                        .clipShape(RoundedRectangle(cornerRadius: LegiTheme.radius, style: .continuous))
+                            .padding((16 * min(s, 1.2)).rounded())
+                            .frame(maxWidth: .infinity, minHeight: (165 * s).rounded(), alignment: .topLeading)
+                            .background(LegiTheme.canvas(scheme))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: LegiTheme.radius, style: .continuous)
+                                    .stroke(LegiTheme.border(scheme), lineWidth: 1)
+                            )
+                            .clipShape(RoundedRectangle(cornerRadius: LegiTheme.radius, style: .continuous))
 
-                        // Colonne droite : Favoris & dernières notes
-                        VStack(alignment: .leading, spacing: 10) {
-                            Text("FAVORIS & DERNIÈRES NOTES")
-                                .font(.system(size: 10.5, weight: .bold))
-                                .tracking(0.6)
-                                .foregroundColor(.secondary)
-
-                            if recentNotesPreview.isEmpty && app.bookmarks.isEmpty {
-                                Text("Ajoutez des favoris, des notes ou vos jurisprudences Dalloz depuis n'importe quel article.")
-                                    .font(.system(size: 12.5))
+                            // Colonne droite : Favoris & dernières notes
+                            VStack(alignment: .leading, spacing: 10) {
+                                Text("FAVORIS & DERNIÈRES NOTES")
+                                    .font(.system(size: app.fsz(10.5), weight: .bold))
+                                    .tracking(0.6)
                                     .foregroundColor(.secondary)
-                                    .padding(.vertical, 6)
-                            } else {
-                                VStack(spacing: 8) {
-                                    ForEach(recentNotesPreview) { note in
-                                        HStack(spacing: 8) {
-                                            VStack(alignment: .leading, spacing: 2) {
-                                                Text("Article \(note.num) (\(note.codeTitre))")
-                                                    .font(.system(size: 12.5, weight: .bold))
-                                                    .foregroundColor(LegiTheme.accent(scheme))
-                                                Text(note.jurisprudences.isEmpty ? "Note personnelle" : "\(note.jurisprudences.count) arrêt(s) associé(s)")
-                                                    .font(.system(size: 11.5))
-                                                    .foregroundColor(.secondary)
-                                            }
-                                            Spacer()
-                                        }
-                                        .padding(9)
-                                        .background(LegiTheme.surface(scheme))
-                                        .overlay(alignment: .leading) {
-                                            Rectangle()
-                                                .fill(stripeColor(for: note.codeId))
-                                                .frame(width: 3)
-                                        }
-                                        .clipShape(RoundedRectangle(cornerRadius: LegiTheme.badgeRadius, style: .continuous))
-                                        .contentShape(Rectangle())
-                                        .onTapGesture {
-                                            app.openArticleByNum(codeId: note.codeId, num: note.num, forceNewTab: AppState.isCommandClick)
-                                        }
-                                    }
 
-                                    if recentNotesPreview.isEmpty {
-                                        ForEach(Array(app.bookmarks.prefix(3))) { bm in
-                                            HStack {
-                                                Text("★ Article \(bm.num) (\(bm.codeTitre))")
-                                                    .font(.system(size: 12.5, weight: .bold))
-                                                    .foregroundColor(LegiTheme.accent(scheme))
+                                if recentNotesPreview.isEmpty && app.bookmarks.isEmpty {
+                                    Text("Ajoutez des favoris, des notes ou vos jurisprudences Dalloz depuis n'importe quel article.")
+                                        .font(app.homeFont(12.5, editorial: true))
+                                        .foregroundColor(.secondary)
+                                        .padding(.vertical, 6)
+                                } else {
+                                    VStack(spacing: 8) {
+                                        ForEach(recentNotesPreview) { note in
+                                            HStack(spacing: 8) {
+                                                VStack(alignment: .leading, spacing: 2) {
+                                                    Text("Article \(note.num) (\(note.codeTitre))")
+                                                        .font(app.homeFont(12.5, weight: .bold, editorial: true))
+                                                        .foregroundColor(LegiTheme.accent(scheme))
+                                                    Text(note.jurisprudences.isEmpty ? "Note personnelle" : "\(note.jurisprudences.count) arrêt(s) associé(s)")
+                                                        .font(app.homeFont(11.5, editorial: true))
+                                                        .foregroundColor(.secondary)
+                                                }
                                                 Spacer()
                                             }
-                                            .padding(9)
+                                            .padding(9 * min(s, 1.15))
                                             .background(LegiTheme.surface(scheme))
                                             .overlay(alignment: .leading) {
                                                 Rectangle()
-                                                    .fill(stripeColor(for: bm.codeId))
+                                                    .fill(stripeColor(for: note.codeId))
                                                     .frame(width: 3)
                                             }
                                             .clipShape(RoundedRectangle(cornerRadius: LegiTheme.badgeRadius, style: .continuous))
                                             .contentShape(Rectangle())
                                             .onTapGesture {
-                                                app.openArticle(id: bm.articleId, forceNewTab: AppState.isCommandClick)
+                                                app.openArticleByNum(codeId: note.codeId, num: note.num, forceNewTab: AppState.isCommandClick)
+                                            }
+                                        }
+
+                                        if recentNotesPreview.isEmpty {
+                                            ForEach(Array(app.bookmarks.prefix(3))) { bm in
+                                                HStack {
+                                                    Text("★ Article \(bm.num) (\(bm.codeTitre))")
+                                                        .font(app.homeFont(12.5, weight: .bold, editorial: true))
+                                                        .foregroundColor(LegiTheme.accent(scheme))
+                                                    Spacer()
+                                                }
+                                                .padding(9 * min(s, 1.15))
+                                                .background(LegiTheme.surface(scheme))
+                                                .overlay(alignment: .leading) {
+                                                    Rectangle()
+                                                        .fill(stripeColor(for: bm.codeId))
+                                                        .frame(width: 3)
+                                                }
+                                                .clipShape(RoundedRectangle(cornerRadius: LegiTheme.badgeRadius, style: .continuous))
+                                                .contentShape(Rectangle())
+                                                .onTapGesture {
+                                                    app.openArticle(id: bm.articleId, forceNewTab: AppState.isCommandClick)
+                                                }
                                             }
                                         }
                                     }
                                 }
-                            }
 
-                            Spacer(minLength: 4)
-                            HStack(spacing: 14) {
-                                Button("Ouvrir mes notes →") {
-                                    app.selectPrimaryNav(.notes)
-                                }
-                                .buttonStyle(.plain)
-                                .font(.system(size: 11.5, weight: .bold))
-                                .foregroundColor(LegiTheme.accent(scheme))
+                                Spacer(minLength: 4)
+                                HStack(spacing: 14) {
+                                    Button("Ouvrir mes notes →") {
+                                        app.selectPrimaryNav(.notes)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .font(.system(size: app.fsz(11.5), weight: .bold))
+                                    .foregroundColor(LegiTheme.accent(scheme))
 
-                                Button("Favoris (\(app.bookmarks.count)) →") {
-                                    app.selectPrimaryNav(.bookmarks)
+                                    Button("Favoris (\(app.bookmarks.count)) →") {
+                                        app.selectPrimaryNav(.bookmarks)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .font(.system(size: app.fsz(11.5), weight: .bold))
+                                    .foregroundColor(LegiTheme.accent(scheme))
                                 }
-                                .buttonStyle(.plain)
-                                .font(.system(size: 11.5, weight: .bold))
-                                .foregroundColor(LegiTheme.accent(scheme))
                             }
+                            .padding((16 * min(s, 1.2)).rounded())
+                            .frame(maxWidth: .infinity, minHeight: (165 * s).rounded(), alignment: .topLeading)
+                            .background(LegiTheme.canvas(scheme))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: LegiTheme.radius, style: .continuous)
+                                    .stroke(LegiTheme.border(scheme), lineWidth: 1)
+                            )
+                            .clipShape(RoundedRectangle(cornerRadius: LegiTheme.radius, style: .continuous))
                         }
-                        .padding(16)
-                        .frame(maxWidth: .infinity, minHeight: 165, alignment: .topLeading)
-                        .background(LegiTheme.canvas(scheme))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: LegiTheme.radius, style: .continuous)
-                                .stroke(LegiTheme.border(scheme), lineWidth: 1)
-                        )
-                        .clipShape(RoundedRectangle(cornerRadius: LegiTheme.radius, style: .continuous))
+                        .frame(maxWidth: contentMaxWidth)
+                    } else {
+                        HStack(spacing: 8) {
+                            Image(systemName: "arrow.down.right.and.arrow.up.left")
+                                .font(.system(size: app.fsz(11)))
+                                .foregroundColor(.secondary)
+                            Text("Mode lecture concentrée")
+                                .font(.system(size: app.fsz(12)))
+                                .foregroundColor(.secondary)
+                            Text("·")
+                                .font(.system(size: app.fsz(12)))
+                                .foregroundColor(.secondary)
+                            Button("Quitter (⌘⇧F)") {
+                                app.toggleFocusMode()
+                            }
+                            .buttonStyle(.plain)
+                            .font(.system(size: app.fsz(12), weight: .semibold))
+                            .foregroundColor(LegiTheme.accent(scheme))
+                        }
+                        .padding(.bottom, 10)
                     }
-                    .frame(maxWidth: 960)
 
                     // Proposition C — Ligne minimaliste centrée (version & mises à jour)
                     VStack(spacing: 12) {
@@ -359,11 +383,11 @@ struct AppHomeView: View {
 
                         HStack(spacing: 8) {
                             Text("LégiLocal v\(app.updater.currentVersion)")
-                                .font(.system(size: 12, weight: .bold, design: .monospaced))
+                                .font(.system(size: app.fsz(12), weight: .bold, design: .monospaced))
                                 .foregroundColor(.primary)
 
                             Text("·")
-                                .font(.system(size: 12))
+                                .font(.system(size: app.fsz(12)))
                                 .foregroundColor(.secondary)
 
                             if case .checking = app.updater.phase {
@@ -371,38 +395,38 @@ struct AppHomeView: View {
                                     ProgressView()
                                         .controlSize(.mini)
                                     Text("Vérification…")
-                                        .font(.system(size: 12))
+                                        .font(.system(size: app.fsz(12)))
                                         .foregroundColor(.secondary)
                                 }
                             } else if let rel = app.updater.availableRelease {
                                 Text("MAJ \(rel.version) disponible")
-                                    .font(.system(size: 12, weight: .bold))
+                                    .font(.system(size: app.fsz(12), weight: .bold))
                                     .foregroundColor(LegiTheme.accent(scheme))
 
                                 Text("·")
-                                    .font(.system(size: 12))
+                                    .font(.system(size: app.fsz(12)))
                                     .foregroundColor(.secondary)
 
                                 Button("Installer maintenant") {
                                     app.updater.openUpdatePopupIfAvailable()
                                 }
                                 .buttonStyle(.plain)
-                                .font(.system(size: 12, weight: .semibold))
+                                .font(.system(size: app.fsz(12), weight: .semibold))
                                 .foregroundColor(LegiTheme.accent(scheme))
                             } else if case .failed = app.updater.phase {
                                 Text("Hors ligne")
-                                    .font(.system(size: 12))
+                                    .font(.system(size: app.fsz(12)))
                                     .foregroundColor(.secondary)
 
                                 Text("·")
-                                    .font(.system(size: 12))
+                                    .font(.system(size: app.fsz(12)))
                                     .foregroundColor(.secondary)
 
                                 Button("Réessayer") {
                                     app.updater.checkForUpdates(manual: true)
                                 }
                                 .buttonStyle(.plain)
-                                .font(.system(size: 12, weight: .semibold))
+                                .font(.system(size: app.fsz(12), weight: .semibold))
                                 .foregroundColor(LegiTheme.accent(scheme))
                             } else {
                                 HStack(spacing: 5) {
@@ -410,26 +434,26 @@ struct AppHomeView: View {
                                         .fill(LegiTheme.vigueurFg(scheme))
                                         .frame(width: 6, height: 6)
                                     Text("À jour")
-                                        .font(.system(size: 12))
+                                        .font(.system(size: app.fsz(12)))
                                         .foregroundColor(.secondary)
                                 }
 
                                 Text("·")
-                                    .font(.system(size: 12))
+                                    .font(.system(size: app.fsz(12)))
                                     .foregroundColor(.secondary)
 
                                 Button("Vérifier les mises à jour") {
                                     app.updater.checkForUpdates(manual: true)
                                 }
                                 .buttonStyle(.plain)
-                                .font(.system(size: 12, weight: .semibold))
+                                .font(.system(size: app.fsz(12), weight: .semibold))
                                 .foregroundColor(LegiTheme.accent(scheme))
                             }
                         }
                         .frame(maxWidth: .infinity, alignment: .center)
                     }
-                    .frame(maxWidth: 960)
-                    .padding(.top, 18)
+                    .frame(maxWidth: contentMaxWidth)
+                    .padding(.top, app.isFocusMode ? 4 : 18)
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.horizontal, 36)
@@ -526,17 +550,17 @@ struct CodeHomeView: View {
 
                 VStack(alignment: .leading, spacing: 6) {
                     Text(codeTitle)
-                        .font(.system(size: 30, weight: .heavy))
+                        .font(.system(size: app.fsz(30), weight: .heavy, design: app.readingFontDesign))
                         .tracking(-0.6)
                     let codeStat = app.dbInfo?.perCode.first(where: { $0.id == codeId })
                     Text("État au **\(LegiFormatters.formatDateFr(app.selectedIsoDate))**\(codeStat.map { " · \($0.totalVersions) versions en base" } ?? "")")
-                        .font(.system(size: 13.5))
+                        .font(.system(size: app.fsz(13.5)))
                         .foregroundColor(.secondary)
                 }
 
                 HStack(spacing: 10) {
                     Text("ACCÈS RAPIDE")
-                        .font(.system(size: 11, weight: .bold))
+                        .font(.system(size: app.fsz(11), weight: .bold))
                         .tracking(0.5)
                         .foregroundColor(.secondary)
 
@@ -907,10 +931,10 @@ struct SectionView: View {
 
                 VStack(alignment: .leading, spacing: 5) {
                     Text(detail.section.titre)
-                        .font(.system(size: 24, weight: .heavy))
+                        .font(.system(size: app.fsz(24), weight: .heavy, design: app.readingFontDesign))
                         .tracking(-0.4)
                     Text("État au **\(LegiFormatters.formatDateFr(app.selectedIsoDate))** · \(detail.articles.count) article(s)")
-                        .font(.system(size: 13))
+                        .font(.system(size: app.fsz(13)))
                         .foregroundColor(.secondary)
                 }
 
@@ -955,12 +979,12 @@ struct SectionView: View {
                         VStack(alignment: .leading, spacing: 6) {
                             HStack {
                                 Text("Article \(art.num)")
-                                    .font(.system(size: 15, weight: .bold))
+                                    .font(.system(size: app.fsz(15), weight: .bold))
                                     .foregroundColor(LegiTheme.accent(scheme))
                                 Spacer()
                                 if app.hasNote(codeId: art.codeId, num: art.num) {
                                     Text("Note")
-                                        .font(.system(size: 10, weight: .bold))
+                                        .font(.system(size: app.fsz(10), weight: .bold))
                                         .padding(.horizontal, 6)
                                         .padding(.vertical, 2)
                                         .background(LegiTheme.accentSoft(scheme))
@@ -970,10 +994,10 @@ struct SectionView: View {
                                 StatusBadgeView(etat: art.etat)
                             }
                             Text(LegiFormatters.formatValidity(etat: art.etat, debut: art.dateDebut, fin: art.dateFin))
-                                .font(.system(size: 12))
+                                .font(.system(size: app.fsz(12)))
                                 .foregroundColor(.secondary)
                             Text(art.textePlain)
-                                .font(.system(size: 13.5))
+                                .font(.system(size: app.fsz(13.5), design: app.readingFontDesign))
                                 .lineLimit(4)
                                 .foregroundColor(.primary.opacity(0.88))
                         }
@@ -1019,15 +1043,15 @@ struct SearchResultsView: View {
             VStack(alignment: .leading, spacing: 16) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Résultats pour « \(results.query) »")
-                        .font(.system(size: 24, weight: .heavy))
+                        .font(.system(size: app.fsz(24), weight: .heavy))
                     Text("\(total) résultat(s) hors ligne")
-                        .font(.system(size: 13))
+                        .font(.system(size: app.fsz(13)))
                         .foregroundColor(.secondary)
                 }
 
                 if !results.exactMatches.isEmpty {
                     Text("ACCÈS DIRECT PAR NUMÉRO")
-                        .font(.system(size: 11, weight: .bold))
+                        .font(.system(size: app.fsz(11), weight: .bold))
                         .foregroundColor(.secondary)
                     ForEach(results.exactMatches) { hit in
                         hitCard(hit)
@@ -1036,7 +1060,7 @@ struct SearchResultsView: View {
 
                 if !results.textMatches.isEmpty {
                     Text("OCCURRENCES DANS LE TEXTE")
-                        .font(.system(size: 11, weight: .bold))
+                        .font(.system(size: app.fsz(11), weight: .bold))
                         .foregroundColor(.secondary)
                         .padding(.top, 6)
                     ForEach(results.textMatches) { hit in
@@ -1148,9 +1172,9 @@ struct BookmarksView: View {
             VStack(alignment: .leading, spacing: 16) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Favoris")
-                        .font(.system(size: 28, weight: .heavy))
+                        .font(.system(size: app.fsz(28), weight: .heavy))
                     Text("\(filteredBookmarks.count) article(s) épinglé(s)")
-                        .font(.system(size: 13))
+                        .font(.system(size: app.fsz(13)))
                         .foregroundColor(.secondary)
                 }
 
@@ -1275,9 +1299,9 @@ struct NotesOverviewView: View {
                 HStack(alignment: .top) {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Mes notes & jurisprudences")
-                            .font(.system(size: 28, weight: .heavy))
+                            .font(.system(size: app.fsz(28), weight: .heavy))
                         Text("\(app.notes.count) article(s) annoté(s) · Indépendants des mises à jour DILA")
-                            .font(.system(size: 13))
+                            .font(.system(size: app.fsz(13)))
                             .foregroundColor(.secondary)
                     }
                     Spacer()
@@ -1832,11 +1856,11 @@ struct SplitArticlePaneView: View {
                         VStack(alignment: .leading, spacing: 6) {
                             HStack(alignment: .firstTextBaseline) {
                                 Text("Article \(detail.article.num)")
-                                    .font(.system(size: 20, weight: .bold))
+                                    .font(.system(size: app.fsz(20), weight: .bold))
                                     .foregroundColor(LegiTheme.accent(scheme))
                                 Spacer()
                                 Text(detail.article.id)
-                                    .font(.system(size: 10, design: .monospaced))
+                                    .font(.system(size: app.fsz(10), design: .monospaced))
                                     .foregroundColor(.secondary.opacity(0.8))
                             }
 
@@ -1847,7 +1871,7 @@ struct SplitArticlePaneView: View {
 
                             if let mod = detail.versions.first(where: { $0.id == detail.article.id })?.modifier, !mod.isEmpty {
                                 Text(mod)
-                                    .font(.system(size: 12, weight: .medium))
+                                    .font(.system(size: app.fsz(12), weight: .medium))
                                     .foregroundColor(LegiTheme.accent(scheme))
                                     .lineLimit(2)
                             }

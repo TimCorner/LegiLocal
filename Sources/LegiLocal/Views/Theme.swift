@@ -149,21 +149,34 @@ enum LegiFormatters {
     }
 }
 
+private struct UIScaleKey: EnvironmentKey {
+    static let defaultValue: CGFloat = 1.0
+}
+
+extension EnvironmentValues {
+    var uiScale: CGFloat {
+        get { self[UIScaleKey.self] }
+        set { self[UIScaleKey.self] = newValue }
+    }
+}
+
 struct StatusBadgeView: View {
     let etat: String
     var customText: String? = nil
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.uiScale) private var uiScale
 
     var body: some View {
         let upper = etat.uppercased()
         let display = customText ?? label(for: upper)
+        let s = min(uiScale, 1.3)
         if !display.isEmpty {
             Text(display)
-                .font(.system(size: 10.5, weight: .bold))
+                .font(.system(size: 10.5 * s, weight: .bold))
                 .tracking(0.3)
                 .textCase(.uppercase)
-                .padding(.horizontal, 7)
-                .padding(.vertical, 3)
+                .padding(.horizontal, 7 * s)
+                .padding(.vertical, 3 * s)
                 .background(bgColor(for: upper))
                 .foregroundColor(fgColor(for: upper))
                 .clipShape(RoundedRectangle(cornerRadius: LegiTheme.badgeRadius, style: .continuous))
@@ -202,17 +215,19 @@ struct DsfrOutlineButton: View {
     var isActive: Bool = false
     let action: () -> Void
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.uiScale) private var uiScale
 
     var body: some View {
+        let s = min(uiScale, 1.25)
         Button(action: action) {
-            HStack(spacing: 6) {
+            HStack(spacing: 6 * s) {
                 Image(systemName: icon)
-                    .font(.system(size: 11.5, weight: .semibold))
+                    .font(.system(size: 11.5 * s, weight: .semibold))
                 Text(title)
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.system(size: 12 * s, weight: .semibold))
             }
-            .padding(.horizontal, 12)
-            .frame(height: 31)
+            .padding(.horizontal, 12 * s)
+            .frame(height: (31 * s).rounded())
             .background(isActive ? LegiTheme.accent(scheme) : LegiTheme.canvas(scheme))
             .foregroundColor(isActive ? (scheme == .dark ? .black : .white) : LegiTheme.accent(scheme))
             .overlay(

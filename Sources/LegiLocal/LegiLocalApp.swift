@@ -21,6 +21,7 @@ struct LegiLocalApp: App {
         WindowGroup {
             RootContentView()
                 .environmentObject(appState)
+                .environment(\.uiScale, CGFloat(appState.uiScale))
                 .preferredColorScheme(preferredScheme)
                 .frame(minWidth: 920, minHeight: 600)
         }
@@ -95,6 +96,25 @@ struct LegiLocalApp: App {
                 }
                 .keyboardShortcut("0", modifiers: .command)
 
+                Divider()
+
+                Button("Agrandir l'interface") {
+                    appState.increaseUIScale()
+                }
+                .keyboardShortcut("+", modifiers: [.command, .option])
+
+                Button("Réduire l'interface") {
+                    appState.decreaseUIScale()
+                }
+                .keyboardShortcut("-", modifiers: [.command, .option])
+
+                Button("Interface à 100 %") {
+                    appState.resetUIScale()
+                }
+                .keyboardShortcut("0", modifiers: [.command, .option])
+
+                Divider()
+
                 Button(appState.isFocusMode ? "Quitter le mode concentré" : "Mode lecture concentrée") {
                     appState.toggleFocusMode()
                 }
@@ -164,12 +184,12 @@ struct RootContentView: View {
                             } label: {
                                 HStack(spacing: 5) {
                                     Image(systemName: "chevron.right")
-                                        .font(.system(size: 10, weight: .bold))
+                                        .font(.system(size: app.fsz(10), weight: .bold))
                                     Text("Sommaire")
-                                        .font(.system(size: 11.5, weight: .semibold))
+                                        .font(.system(size: app.fsz(11.5), weight: .semibold))
                                 }
                                 .padding(.horizontal, 10)
-                                .frame(height: 28)
+                                .frame(height: app.sz(28))
                                 .background(.ultraThinMaterial)
                                 .overlay(
                                     RoundedRectangle(cornerRadius: LegiTheme.radius, style: .continuous)
@@ -198,12 +218,12 @@ struct RootContentView: View {
                             } label: {
                                 HStack(spacing: 5) {
                                     Image(systemName: "chevron.left")
-                                        .font(.system(size: 10, weight: .bold))
+                                        .font(.system(size: app.fsz(10), weight: .bold))
                                     Text("Versions (\(artDetail.versions.count))")
-                                        .font(.system(size: 11.5, weight: .semibold))
+                                        .font(.system(size: app.fsz(11.5), weight: .semibold))
                                 }
                                 .padding(.horizontal, 10)
-                                .frame(height: 28)
+                                .frame(height: app.sz(28))
                                 .background(.ultraThinMaterial)
                                 .overlay(
                                     RoundedRectangle(cornerRadius: LegiTheme.radius, style: .continuous)
@@ -226,7 +246,7 @@ struct RootContentView: View {
                         HStack {
                             Spacer()
                             Text(msg)
-                                .font(.system(size: 12.5, weight: .semibold))
+                                .font(.system(size: app.fsz(12.5), weight: .semibold))
                                 .foregroundColor(.white)
                                 .padding(.horizontal, 14)
                                 .padding(.vertical, 9)

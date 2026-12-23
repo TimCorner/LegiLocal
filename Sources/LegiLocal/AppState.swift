@@ -46,6 +46,9 @@ final class AppState: ObservableObject {
     @Published var splitArticle: ArticleDetail?
 
     // Reading preferences & Focus Mode
+    @Published var uiScale: Double = 1.10 {
+        didSet { UserDefaults.standard.set(uiScale, forKey: "legilocal.uiScale") }
+    }
     @Published var readingFontSize: Double = 16.0 {
         didSet { UserDefaults.standard.set(readingFontSize, forKey: "legilocal.readingFontSize") }
     }
@@ -150,6 +153,10 @@ final class AppState: ObservableObject {
         if let rawApp = UserDefaults.standard.string(forKey: "legilocal.appearance"),
            let parsed = AppAppearance(rawValue: rawApp) {
             self.appearance = parsed
+        }
+        if UserDefaults.standard.object(forKey: "legilocal.uiScale") != nil {
+            let sc = UserDefaults.standard.double(forKey: "legilocal.uiScale")
+            self.uiScale = max(0.90, min(1.40, (sc * 100).rounded() / 100))
         }
         if UserDefaults.standard.object(forKey: "legilocal.readingFontSize") != nil {
             let fs = UserDefaults.standard.double(forKey: "legilocal.readingFontSize")
@@ -537,7 +544,56 @@ final class AppState: ObservableObject {
         }
     }
 
-    // MARK: - Reading Preferences & Focus Mode
+    // MARK: - Reading Preferences & UI Scale
+
+    var uiScalePercent: Int {
+        Int((uiScale * 100).rounded())
+    }
+
+    var readingFontDesign: Font.Design {
+        readingFontStyle == .serif ? .serif : .default
+    }
+
+    var homeTextMultiplier: CGFloat {
+        CGFloat(uiScale * (1.0 + (readingFontSize - 16.0) / 32.0))
+    }
+
+    func fsz(_ base: CGFloat) -> CGFloat {
+        base * CGFloat(uiScale)
+    }
+
+    func sz(_ base: CGFloat) -> CGFloat {
+        (base * CGFloat(uiScale)).rounded(.toNearestOrAwayFromZero)
+    }
+
+    func homeFont(_ base: CGFloat, weight: Font.Weight = .regular, editorial: Bool = false) -> Font {
+        if editorial {
+            return .system(size: base * homeTextMultiplier, weight: weight, design: readingFontDesign)
+        }
+        return .system(size: fsz(base), weight: weight)
+    }
+
+    func increaseUIScale() {
+        uiScale = min(1.40, ((uiScale + 0.05) * 100).rounded() / 100)
+    }
+
+    func decreaseUIScale() {
+        uiScale = max(0.90, ((uiScale - 0.05) * 100).rounded() / 100)
+    }
+
+    func setUIScale(_ value: Double) {
+        uiScale = max(0.90, min(1.40, (value * 100).rounded() / 100))
+    }
+
+    func resetUIScale() {
+        uiScale = 1.00
+    }
+
+    func resetReadingPreferences() {
+        uiScale = 1.10
+        readingFontSize = 16
+        readingFontStyle = .sans
+    }
 
     func increaseFontSize() {
         readingFontSize = min(22, readingFontSize + 1)

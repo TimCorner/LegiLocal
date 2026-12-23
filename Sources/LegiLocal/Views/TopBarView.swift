@@ -13,23 +13,28 @@ struct TopBarView: View {
         app.availableCodes.filter { $0.id != LegiCodeID.civil && $0.id != LegiCodeID.penal }
     }
 
+    private var barScale: CGFloat {
+        min(CGFloat(app.uiScale), 1.22)
+    }
+
     var body: some View {
-        HStack(spacing: 10) {
+        let s = barScale
+        HStack(spacing: 10 * s) {
             // Brand + Tricolor indicator (clickable -> Accueil)
             Button {
                 app.goAppHome(inNewTab: AppState.isCommandClick)
             } label: {
-                HStack(spacing: 8) {
+                HStack(spacing: 8 * s) {
                     VStack(spacing: 0) {
                         LegiTheme.bleuFrance
                         Color.gray.opacity(0.35)
                         LegiTheme.rougeMarianne
                     }
-                    .frame(width: 4, height: 20)
+                    .frame(width: 4, height: (20 * s).rounded())
                     .clipShape(Capsule())
 
                     Text("LégiLocal")
-                        .font(.system(size: 14.5, weight: .heavy))
+                        .font(.system(size: 14.5 * s, weight: .heavy))
                         .tracking(-0.3)
                         .foregroundColor(.primary)
                 }
@@ -44,8 +49,8 @@ struct TopBarView: View {
                     app.goBack()
                 } label: {
                     Image(systemName: "chevron.left")
-                        .font(.system(size: 11, weight: .bold))
-                        .frame(width: 24, height: 26)
+                        .font(.system(size: 11 * s, weight: .bold))
+                        .frame(width: (24 * s).rounded(), height: (26 * s).rounded())
                         .foregroundColor(app.canGoBack ? .primary : .secondary.opacity(0.35))
                 }
                 .buttonStyle(.plain)
@@ -56,8 +61,8 @@ struct TopBarView: View {
                     app.goForward()
                 } label: {
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 11, weight: .bold))
-                        .frame(width: 24, height: 26)
+                        .font(.system(size: 11 * s, weight: .bold))
+                        .frame(width: (24 * s).rounded(), height: (26 * s).rounded())
                         .foregroundColor(app.canGoForward ? .primary : .secondary.opacity(0.35))
                 }
                 .buttonStyle(.plain)
@@ -80,12 +85,12 @@ struct TopBarView: View {
                     } label: {
                         HStack(spacing: 4) {
                             Text("Autres")
-                                .font(.system(size: 12.5, weight: .semibold))
+                                .font(.system(size: 12.5 * s, weight: .semibold))
                             Image(systemName: "chevron.down")
-                                .font(.system(size: 9, weight: .bold))
+                                .font(.system(size: 9 * s, weight: .bold))
                         }
-                        .padding(.horizontal, 9)
-                        .frame(height: 26)
+                        .padding(.horizontal, 9 * s)
+                        .frame(height: (26 * s).rounded())
                         .background({
                             if case .otherCode = app.activeNav { return LegiTheme.accent(scheme) }
                             return Color.clear
@@ -120,15 +125,15 @@ struct TopBarView: View {
                 } label: {
                     HStack(spacing: 6) {
                         Image(systemName: "calendar")
-                            .font(.system(size: 12, weight: .semibold))
+                            .font(.system(size: 12 * s, weight: .semibold))
                         Text(LegiFormatters.formatShortDateFr(app.selectedIsoDate))
-                            .font(.system(size: 12.5, weight: .semibold))
+                            .font(.system(size: 12.5 * s, weight: .semibold))
                         Image(systemName: "chevron.down")
-                            .font(.system(size: 9.5, weight: .bold))
+                            .font(.system(size: 9.5 * s, weight: .bold))
                             .opacity(0.65)
                     }
-                    .padding(.horizontal, 10)
-                    .frame(height: 30)
+                    .padding(.horizontal, 10 * s)
+                    .frame(height: (30 * s).rounded())
                     .background(app.isTodaySelected ? LegiTheme.surface(scheme) : Color.orange.opacity(scheme == .dark ? 0.22 : 0.14))
                     .foregroundColor(app.isTodaySelected ? .primary : (scheme == .dark ? .orange : Color(red: 0.72, green: 0.32, blue: 0.0)))
                     .overlay(
@@ -149,18 +154,18 @@ struct TopBarView: View {
                 } label: {
                     HStack(spacing: 6) {
                         Image(systemName: "magnifyingglass")
-                            .font(.system(size: 12, weight: .bold))
+                            .font(.system(size: 12 * s, weight: .bold))
                         Text("Rechercher")
-                            .font(.system(size: 12.5, weight: .semibold))
+                            .font(.system(size: 12.5 * s, weight: .semibold))
                         Text("⌘K")
-                            .font(.system(size: 10.5, weight: .bold))
+                            .font(.system(size: 10.5 * s, weight: .bold))
                             .padding(.horizontal, 5)
                             .padding(.vertical, 1)
                             .background(LegiTheme.accent(scheme).opacity(0.14))
                             .clipShape(RoundedRectangle(cornerRadius: LegiTheme.badgeRadius, style: .continuous))
                     }
-                    .padding(.horizontal, 10)
-                    .frame(height: 30)
+                    .padding(.horizontal, 10 * s)
+                    .frame(height: (30 * s).rounded())
                     .background(LegiTheme.accentSoft(scheme))
                     .foregroundColor(LegiTheme.accent(scheme))
                     .overlay(
@@ -185,18 +190,18 @@ struct TopBarView: View {
                                 .controlSize(.mini)
                                 .scaleEffect(0.75)
                             Text("Import \(Int(app.dilaImportPercent.rounded())) %")
-                                .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                                .font(.system(size: 12 * s, weight: .semibold, design: .monospaced))
                                 .foregroundColor(LegiTheme.accent(scheme))
                         } else {
                             Circle()
                                 .fill((app.dbInfo?.isFullDila ?? false) ? Color.green : Color.orange)
                                 .frame(width: 7, height: 7)
                             Text(dbLabel)
-                                .font(.system(size: 12, weight: .semibold))
+                                .font(.system(size: 12 * s, weight: .semibold))
                         }
                     }
-                    .padding(.horizontal, 10)
-                    .frame(height: 30)
+                    .padding(.horizontal, 10 * s)
+                    .frame(height: (30 * s).rounded())
                     .background(app.isDilaImporting ? LegiTheme.accentSoft(scheme) : LegiTheme.surface(scheme))
                     .overlay(
                         RoundedRectangle(cornerRadius: LegiTheme.radius, style: .continuous)
@@ -214,12 +219,12 @@ struct TopBarView: View {
                     } label: {
                         HStack(spacing: 5) {
                             Image(systemName: "arrow.down.circle.fill")
-                                .font(.system(size: 12, weight: .semibold))
+                                .font(.system(size: 12 * s, weight: .semibold))
                             Text("MAJ \(rel.version)")
-                                .font(.system(size: 11.5, weight: .bold))
+                                .font(.system(size: 11.5 * s, weight: .bold))
                         }
-                        .padding(.horizontal, 9)
-                        .frame(height: 30)
+                        .padding(.horizontal, 9 * s)
+                        .frame(height: (30 * s).rounded())
                         .background(LegiTheme.accent(scheme))
                         .foregroundColor(scheme == .dark ? .black : .white)
                         .clipShape(RoundedRectangle(cornerRadius: LegiTheme.radius, style: .continuous))
@@ -233,8 +238,8 @@ struct TopBarView: View {
                     readingPopover.isOpen.toggle()
                 } label: {
                     Text("Aa")
-                        .font(.system(size: 12, weight: .bold))
-                        .frame(width: 30, height: 30)
+                        .font(.system(size: 12 * s, weight: .bold))
+                        .frame(width: (30 * s).rounded(), height: (30 * s).rounded())
                         .background(app.isFocusMode ? LegiTheme.accentSoft(scheme) : LegiTheme.surface(scheme))
                         .foregroundColor(app.isFocusMode ? LegiTheme.accent(scheme) : .primary)
                         .overlay(
@@ -244,7 +249,7 @@ struct TopBarView: View {
                         .clipShape(RoundedRectangle(cornerRadius: LegiTheme.radius, style: .continuous))
                 }
                 .buttonStyle(.plain)
-                .help("Réglages de lecture (police, taille, mode concentré)")
+                .help("Conforts de lecture (taille UI, police, texte, mode concentré)")
                 .popover(isPresented: $readingPopover.isOpen, arrowEdge: .bottom) {
                     ReadingSettingsPopover()
                         .environmentObject(app)
@@ -255,8 +260,8 @@ struct TopBarView: View {
                     app.cycleAppearance()
                 } label: {
                     Image(systemName: themeIcon)
-                        .font(.system(size: 13, weight: .semibold))
-                        .frame(width: 30, height: 30)
+                        .font(.system(size: 13 * s, weight: .semibold))
+                        .frame(width: (30 * s).rounded(), height: (30 * s).rounded())
                         .background(LegiTheme.surface(scheme))
                         .overlay(
                             RoundedRectangle(cornerRadius: LegiTheme.radius, style: .continuous)
@@ -270,7 +275,7 @@ struct TopBarView: View {
         }
         .padding(.leading, 14)
         .padding(.trailing, 14)
-        .frame(height: 48)
+        .frame(height: (48 * s).rounded())
         .background(LegiTheme.canvas(scheme))
         .overlay(alignment: .bottom) {
             Rectangle().fill(LegiTheme.border(scheme)).frame(height: 1)
@@ -301,23 +306,24 @@ struct TopBarView: View {
     @ViewBuilder
     private func navButton(_ title: String, nav: PrimaryNav, count: Int?) -> some View {
         let isActive = app.activeNav == nav
+        let s = barScale
         Button {
             app.selectPrimaryNav(nav, inNewTab: AppState.isCommandClick)
         } label: {
             HStack(spacing: 5) {
                 Text(title)
-                    .font(.system(size: 12.5, weight: .semibold))
+                    .font(.system(size: 12.5 * s, weight: .semibold))
                 if let c = count {
                     Text("\(c)")
-                        .font(.system(size: 10.5, weight: .bold))
+                        .font(.system(size: 10.5 * s, weight: .bold))
                         .padding(.horizontal, 5)
                         .padding(.vertical, 1)
                         .background(isActive ? Color.white.opacity(0.22) : Color.gray.opacity(0.16))
                         .clipShape(RoundedRectangle(cornerRadius: LegiTheme.badgeRadius, style: .continuous))
                 }
             }
-            .padding(.horizontal, 11)
-            .frame(height: 26)
+            .padding(.horizontal, 11 * s)
+            .frame(height: (26 * s).rounded())
             .background(isActive ? LegiTheme.accent(scheme) : Color.clear)
             .foregroundColor(isActive ? (scheme == .dark ? Color.black : Color.white) : .secondary)
             .clipShape(RoundedRectangle(cornerRadius: LegiTheme.badgeRadius, style: .continuous))
@@ -650,14 +656,70 @@ private struct ReadingSettingsPopover: View {
     @EnvironmentObject var app: AppState
     @Environment(\.colorScheme) private var scheme
 
+    private let uiPresets: [Double] = [1.0, 1.15, 1.30]
+
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("CONFORTS DE LECTURE")
-                .font(.system(size: 10.5, weight: .bold))
-                .foregroundColor(.secondary)
+            HStack {
+                Text("CONFORTS DE LECTURE")
+                    .font(.system(size: 10.5, weight: .bold))
+                    .foregroundColor(.secondary)
+                Spacer()
+                Button("Réinitialiser") {
+                    app.resetReadingPreferences()
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundColor(LegiTheme.accent(scheme))
+            }
+
+            // Interface (UI) scale
+            VStack(alignment: .leading, spacing: 7) {
+                HStack(spacing: 8) {
+                    Text("Interface (UI) :")
+                        .font(.system(size: 12.5, weight: .semibold))
+                    Spacer()
+                    Button("−") { app.decreaseUIScale() }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .disabled(app.uiScale <= 0.901)
+                    Text("\(app.uiScalePercent) %")
+                        .font(.system(size: 12.5, weight: .bold, design: .monospaced))
+                        .frame(width: 54)
+                    Button("+") { app.increaseUIScale() }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .disabled(app.uiScale >= 1.399)
+                }
+
+                HStack(spacing: 6) {
+                    ForEach(uiPresets, id: \.self) { preset in
+                        let pct = Int((preset * 100).rounded())
+                        let isSelected = abs(app.uiScale - preset) < 0.01
+                        Button {
+                            app.setUIScale(preset)
+                        } label: {
+                            Text("\(pct) %")
+                                .font(.system(size: 11.5, weight: isSelected ? .bold : .medium, design: .monospaced))
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 24)
+                                .background(isSelected ? LegiTheme.accentSoft(scheme) : LegiTheme.surface(scheme))
+                                .foregroundColor(isSelected ? LegiTheme.accent(scheme) : .secondary)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: LegiTheme.badgeRadius, style: .continuous)
+                                        .stroke(isSelected ? LegiTheme.accent(scheme) : LegiTheme.border(scheme), lineWidth: 1)
+                                )
+                                .clipShape(RoundedRectangle(cornerRadius: LegiTheme.badgeRadius, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+
+            Divider()
 
             HStack(spacing: 8) {
-                Text("Taille :")
+                Text("Taille du texte :")
                     .font(.system(size: 12.5, weight: .semibold))
                 Spacer()
                 Button("−") { app.decreaseFontSize() }
@@ -672,7 +734,7 @@ private struct ReadingSettingsPopover: View {
             }
 
             VStack(alignment: .leading, spacing: 6) {
-                Text("Police du texte de loi")
+                Text("Police (articles & accueil)")
                     .font(.system(size: 12, weight: .semibold))
                 Picker("", selection: $app.readingFontStyle) {
                     ForEach(ReadingFontStyle.allCases) { st in
@@ -706,7 +768,7 @@ private struct ReadingSettingsPopover: View {
             .buttonStyle(.plain)
         }
         .padding(14)
-        .frame(width: 280)
+        .frame(width: 310)
     }
 }
 
@@ -717,6 +779,7 @@ struct TabsStripView: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
+        let s = min(CGFloat(app.uiScale), 1.22)
         if app.tabs.count > 1 {
             HStack(spacing: 0) {
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -725,19 +788,19 @@ struct TabsStripView: View {
                             let isActive = tab.id == app.activeTabId
                             HStack(spacing: 6) {
                                 Text(tab.title)
-                                    .font(.system(size: 11.5, weight: isActive ? .semibold : .regular))
+                                    .font(.system(size: 11.5 * s, weight: isActive ? .semibold : .regular))
                                     .lineLimit(1)
                                 Button {
                                     app.closeTab(tab)
                                 } label: {
                                     Image(systemName: "xmark")
-                                        .font(.system(size: 9, weight: .bold))
+                                        .font(.system(size: 9 * s, weight: .bold))
                                         .foregroundColor(.secondary)
                                 }
                                 .buttonStyle(.plain)
                             }
-                            .padding(.horizontal, 10)
-                            .frame(height: 24)
+                            .padding(.horizontal, 10 * s)
+                            .frame(height: (24 * s).rounded())
                             .background(isActive ? LegiTheme.canvas(scheme) : Color.clear)
                             .foregroundColor(isActive ? LegiTheme.accent(scheme) : .secondary)
                             .overlay(
@@ -767,9 +830,9 @@ struct TabsStripView: View {
                     app.openNewBlankTab()
                 } label: {
                     Image(systemName: "plus")
-                        .font(.system(size: 11.5, weight: .semibold))
+                        .font(.system(size: 11.5 * s, weight: .semibold))
                         .foregroundColor(.secondary)
-                        .frame(width: 26, height: 24)
+                        .frame(width: (26 * s).rounded(), height: (24 * s).rounded())
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)

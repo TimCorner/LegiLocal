@@ -56,7 +56,7 @@ struct ArticleView: View {
                         HStack(alignment: .top, spacing: 14) {
                             VStack(alignment: .leading, spacing: 6) {
                                 Text(detail.code.titre)
-                                    .font(.system(size: 19, weight: .heavy))
+                                    .font(.system(size: app.fsz(19), weight: .heavy))
                                     .tracking(-0.3)
 
                                 StatusBadgeView(
@@ -317,11 +317,11 @@ struct ArticleView: View {
                                 VStack(alignment: .leading, spacing: 7) {
                                     HStack(alignment: .firstTextBaseline) {
                                         Text("Article \(article.num)")
-                                            .font(.system(size: 21, weight: .bold))
+                                            .font(.system(size: app.fsz(21), weight: .bold))
                                             .foregroundColor(LegiTheme.accent(scheme))
                                         Spacer()
                                         Text(article.id)
-                                            .font(.system(size: 10.5, design: .monospaced))
+                                            .font(.system(size: app.fsz(10.5), design: .monospaced))
                                             .foregroundColor(.secondary.opacity(0.8))
                                     }
 
@@ -329,7 +329,7 @@ struct ArticleView: View {
 
                                     if !activeModifier.isEmpty {
                                         Text(activeModifier)
-                                            .font(.system(size: 12.5, weight: .medium))
+                                            .font(.system(size: app.fsz(12.5), weight: .medium))
                                             .foregroundColor(LegiTheme.accent(scheme))
                                             .lineLimit(2)
                                     }
@@ -463,10 +463,10 @@ struct ArticleView: View {
                         if !notaPlain.isEmpty {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text("NOTA OFFICIEL")
-                                    .font(.system(size: 10.5, weight: .bold))
+                                    .font(.system(size: app.fsz(10.5), weight: .bold))
                                     .foregroundColor(.secondary)
                                 Text(notaPlain)
-                                    .font(.system(size: 13))
+                                    .font(.system(size: app.fsz(13)))
                                     .foregroundColor(.secondary)
                                     .lineSpacing(4)
                                     .textSelection(.enabled)
@@ -988,7 +988,7 @@ struct BreadcrumbBar: View {
                     .lineLimit(1)
                 }
             }
-            .font(.system(size: 12))
+            .font(.system(size: app.fsz(12)))
         }
     }
 }
