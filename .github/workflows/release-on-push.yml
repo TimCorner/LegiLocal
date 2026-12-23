@@ -1,0 +1,125 @@
+name: Release automatique sur push
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Numéro de version forcé (ex: 2.2). Laisser vide pour auto-incrémenter."
+        required: false
+        type: string
+      notes:
+        description: "Résumé en français courant des nouveautés."
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-main
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Publier GitHub Release macOS
+    runs-on: macos-15
+
+    steps:
+      - name: Récupérer le dépôt et l'historique des tags
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Déterminer si une Release doit être publiée
+        id: meta
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_NOTES: ${{ inputs.notes }}
+        run: |
+          set -euo pipefail
+
+          EXISTING_TAG="$(git tag --points-at HEAD | grep -E '^v[0-9]+' | head -n 1 || true)"
+
+          if [ -n "$EXISTING_TAG" ] && [ -z "$INPUT_VERSION" ]; then
+            echo "Tag détecté sur HEAD : $EXISTING_TAG"
+            # Laisse jusqu'à 30s au push local (construire_app.command / publier_maj.sh)
+            # pour créer la Release avec son archive avant de prendre le relais.
+            for attempt in 1 2 3 4 5 6; do
+              ASSET_COUNT="$(gh release view "$EXISTING_TAG" --json assets --jq '.assets | length' 2>/dev/null || echo "0")"
+              if [ "$ASSET_COUNT" -gt 0 ]; then
+                echo "Release $EXISTING_TAG déjà publiée avec $ASSET_COUNT fichier(s) — aucun doublon créé."
+                echo "skip=true" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+              echo "Attente de la Release $EXISTING_TAG ($attempt/6)..."
+              sleep 5
+            done
+            TARGET_VERSION="${EXISTING_TAG#v}"
+          else
+            if [ -n "$INPUT_VERSION" ]; then
+              TARGET_VERSION="${INPUT_VERSION#v}"
+            else
+              TARGET_VERSION="$(python3 scripts/next_version.py)"
+            fi
+          fi
+
+          TAG="v$TARGET_VERSION"
+          echo "$TARGET_VERSION" > VERSION
+
+          if [ -n "$INPUT_NOTES" ]; then
+            RELEASE_NOTES="$INPUT_NOTES"
+          else
+            PREV_TAG="$(git tag --sort=-v:refname | grep -E '^v[0-9]+' | grep -vx "$TAG" | head -n 1 || true)"
+            if [ -n "$PREV_TAG" ]; then
+              RELEASE_NOTES="$(git log "${PREV_TAG}..HEAD" --no-merges --pretty=format:"- %s" || true)"
+            else
+              RELEASE_NOTES="$(git log -1 --pretty=format:"- %s")"
+            fi
+            if [ -z "$RELEASE_NOTES" ]; then
+              RELEASE_NOTES="$(git log -1 --pretty=format:"- %s")"
+            fi
+          fi
+
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+          echo "version=$TARGET_VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          {
+            echo "notes<<__LEGILOCAL_NOTES_EOF__"
+            printf '%s\n' "$RELEASE_NOTES"
+            echo "__LEGILOCAL_NOTES_EOF__"
+          } >> "$GITHUB_OUTPUT"
+
+          echo "Version à publier : $TARGET_VERSION ($TAG)"
+
+      - name: Compiler LégiLocal et créer l'archive
+        if: steps.meta.outputs.skip != 'true'
+        run: |
+          set -euo pipefail
+          SKIP_DEPLOY=1 NO_OPEN=1 SKIP_GIT_PUSH=1 SKIP_RELEASE=1 ./construire_app.command
+          rm -f build/LegiLocal.app.zip
+          ditto -c -k --sequesterRsrc --keepParent build/LegiLocal.app build/LegiLocal.app.zip
+
+      - name: Publier la GitHub Release
+        if: steps.meta.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          NOTES: ${{ steps.meta.outputs.notes }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Mise à jour de la Release existante $TAG..."
+            gh release edit "$TAG" --title "LégiLocal $VERSION" --notes "$NOTES"
+            gh release upload "$TAG" build/LegiLocal.app.zip --clobber
+          else
+            echo "Création de la Release $TAG..."
+            gh release create "$TAG" build/LegiLocal.app.zip \
+              --target "${{ github.sha }}" \
+              --title "LégiLocal $VERSION" \
+              --notes "$NOTES"
+          fi

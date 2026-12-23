@@ -4,11 +4,27 @@ cd "$(dirname "$0")"
 
 COMMIT_MSG="${1:-}"
 GITHUB_REPO="TimCorner/LegiLocal"
+ZIP_PATH="build/LegiLocal.app.zip"
 
-if [ -f "VERSION" ]; then
-  APP_VERSION="$(tr -d '[:space:]' < VERSION)"
-else
-  APP_VERSION="2.1"
+# Si un message de commit est fourni (push de MAJ), incrémente automatiquement VERSION
+# afin que la Release GitHub créée soit immédiatement détectée par la pop-up de l'app.
+if [ -n "$COMMIT_MSG" ] && [ "${SKIP_GIT_PUSH:-0}" != "1" ] && [ "${SKIP_RELEASE:-0}" != "1" ]; then
+  if [ -d ".git" ] && git remote get-url origin >/dev/null 2>&1; then
+    git fetch --tags origin 2>/dev/null || true
+  fi
+  if [ -f "scripts/next_version.py" ]; then
+    APP_VERSION="$(python3 scripts/next_version.py)"
+    echo "$APP_VERSION" > VERSION
+    echo "Version auto-sélectionnée pour cette mise à jour : $APP_VERSION"
+  fi
+fi
+
+if [ -z "${APP_VERSION:-}" ]; then
+  if [ -f "VERSION" ]; then
+    APP_VERSION="$(tr -d '[:space:]' < VERSION)"
+  else
+    APP_VERSION="2.1"
+  fi
 fi
 
 # Convertit par exemple 2.1 -> 201, 2.1.3 -> 20103
@@ -30,7 +46,7 @@ echo "=== LégiLocal v$APP_VERSION (build $BUILD_NUMBER) — Compilation ==="
 if [ ! -f "Resources/codes.sqlite" ]; then
   echo "Base de démonstration absente — génération via scripts/seed_demo.py..."
   mkdir -p Resources
-  python3 scripts/seed_demo.py
+  python3 scripts/seed_demo.py Resources/codes.sqlite
 fi
 
 swift build -c release
@@ -124,14 +140,40 @@ if [ "${SKIP_DEPLOY:-0}" != "1" ]; then
   fi
 fi
 
-if [ -n "$COMMIT_MSG" ] && [ -d ".git" ] && git remote get-url origin >/dev/null 2>&1; then
+if [ -n "$COMMIT_MSG" ] && [ "${SKIP_GIT_PUSH:-0}" != "1" ] && [ -d ".git" ] && git remote get-url origin >/dev/null 2>&1; then
   git add -A
   if ! git diff --cached --quiet; then
     git commit -m "$COMMIT_MSG"
-    git push origin main
-    echo "✅ Changements poussés sur GitHub."
   else
     echo "ℹ️  Aucun changement à commiter."
+  fi
+
+  if [ "${SKIP_RELEASE:-0}" != "1" ]; then
+    TAG="v$APP_VERSION"
+    git tag -f "$TAG"
+    git push --atomic origin main "$TAG"
+    echo "✅ Branche main et tag $TAG poussés sur GitHub."
+
+    echo "Création de l'archive $ZIP_PATH..."
+    rm -f "$ZIP_PATH"
+    ditto -c -k --sequesterRsrc --keepParent "$APP_DIR" "$ZIP_PATH"
+
+    if command -v gh >/dev/null 2>&1; then
+      if gh release view "$TAG" >/dev/null 2>&1; then
+        echo "Mise à jour de la GitHub Release $TAG..."
+        gh release edit "$TAG" --title "LégiLocal $APP_VERSION" --notes "$COMMIT_MSG"
+        gh release upload "$TAG" "$ZIP_PATH" --clobber
+      else
+        echo "Création de la GitHub Release $TAG..."
+        gh release create "$TAG" "$ZIP_PATH" --title "LégiLocal $APP_VERSION" --notes "$COMMIT_MSG"
+      fi
+      echo "✅ GitHub Release $TAG publiée (détectable par la pop-up de l'app) !"
+    else
+      echo "ℹ️  CLI gh absente : le workflow GitHub Actions prendra le relais pour publier la Release $TAG."
+    fi
+  else
+    git push origin main
+    echo "✅ Changements poussés sur GitHub."
   fi
 fi
 

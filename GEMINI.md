@@ -22,10 +22,14 @@ Application native macOS 14+ (SwiftUI pur + SQLite3 système, zéro dépendance 
 ## 4. Stockage local & Workflow de compilation / Mises à jour
 - Données utilisateur persistantes (indépendantes de la base DILA) : `~/Library/Application Support/LegiLocal/` (`notes.json`, `bookmarks.json`, `highlights.json`, `codes.sqlite`).
 - Dépôt GitHub public des mises à jour : `TimCorner/LegiLocal` (GitHub Releases).
-- Après chaque modification locale, compiler, déployer dans `/Applications/LegiLocal.app` et sauvegarder sur GitHub via :
-  `./construire_app.command "Description courte en français"`
-- Pour publier une nouvelle mise à jour détectée automatiquement par la pop-up de l'app :
+- **Règle obligatoire** : chaque push de mise à jour sur `main` **DOIT** être accompagné d'une **GitHub Release** (`v<version>` + `LegiLocal.app.zip` + résumé en français courant) afin qu'elle soit détectée automatiquement par la pop-up intégrée à l'app.
+- **Publication avec numéro de version choisi** (recommandé) :
   `./scripts/publier_maj.sh <version> "<résumé en français courant>"`
+  *(met à jour `VERSION`, compile, déploie dans `/Applications/LegiLocal.app`, crée le tag, pousse atomiquement `main` + tag, et publie la GitHub Release).*
+- **Compilation + push + Release auto-versionnée** :
+  `./construire_app.command "<résumé en français courant>"`
+  *(incrémente automatiquement `VERSION` via `scripts/next_version.py`, compile, déploie, pousse `main` + tag `v<version>` et publie la GitHub Release).*
+- **Filet de sécurité automatique (GitHub Actions)** : `.github/workflows/release-on-push.yml` surveille tout push sur `main`. Si une Release avec son archive existe déjà pour le tag poussé, il ne crée aucun doublon ; sinon (ex. simple `git push origin main`), il compile et publie la Release `v<version>` automatiquement sur `macos-15`.
 - Ne jamais commiter `Resources/codes.sqlite` (ignoré par `.gitignore`).
 
 ## 5. Prochaine étape prioritaire : Import complet DILA (LEGI)

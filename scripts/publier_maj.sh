@@ -16,7 +16,17 @@ ZIP_PATH="build/LegiLocal.app.zip"
 echo "$VERSION" > VERSION
 
 echo "=== Publication de LégiLocal $TAG ==="
-NO_OPEN=1 ./construire_app.command "Release $TAG"
+NO_OPEN=1 SKIP_GIT_PUSH=1 SKIP_RELEASE=1 ./construire_app.command
+
+git add -A
+if ! git diff --cached --quiet; then
+  git commit -m "Release $TAG"
+else
+  echo "ℹ️  Aucun changement à commiter."
+fi
+
+git tag -f "$TAG"
+git push --atomic origin main "$TAG"
 
 echo "Création de l'archive $ZIP_PATH..."
 rm -f "$ZIP_PATH"
