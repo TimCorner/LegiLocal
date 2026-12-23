@@ -26,9 +26,9 @@ final class AppState: ObservableObject {
     }
 
     // Primary navigation & route
-    @Published var activeNav: PrimaryNav = .codeCivil
+    @Published var activeNav: PrimaryNav = .appHome
     @Published var activeCodeId: String = LegiCodeID.civil
-    @Published var route: RouteView = .codeHome(LegiCodeID.civil)
+    @Published var route: RouteView = .appHome
 
     // Back / Forward History
     private var navBackStack: [RouteView] = []
@@ -178,9 +178,9 @@ final class AppState: ObservableObject {
 
         let initialTab = AppTab(
             id: UUID().uuidString,
-            key: "home:\(LegiCodeID.civil)",
-            title: "Code civil",
-            route: .codeHome(LegiCodeID.civil)
+            key: "appHome",
+            title: "Accueil",
+            route: .appHome
         )
         self.tabs = [initialTab]
         self.activeTabId = initialTab.id
@@ -303,6 +303,8 @@ final class AppState: ObservableObject {
     func selectPrimaryNav(_ nav: PrimaryNav, inNewTab: Bool = false) {
         activeNav = nav
         switch nav {
+        case .appHome:
+            goAppHome(inNewTab: inNewTab)
         case .codeCivil:
             refreshSommaire(codeId: LegiCodeID.civil)
             goHome(codeId: LegiCodeID.civil, inNewTab: true)
@@ -322,6 +324,21 @@ final class AppState: ObservableObject {
             currentArticle = nil
             route = .notes
             updateOrCreateTab(key: "notes", title: "Mes notes", route: .notes, inNewTab: inNewTab)
+        }
+    }
+
+    func goAppHome(skipTab: Bool = false, inNewTab: Bool = false) {
+        let targetRoute = RouteView.appHome
+        recordRouteTransition(to: targetRoute)
+        activeNav = .appHome
+        activeSectionId = nil
+        currentArticle = nil
+        currentSection = nil
+        isDiffOpen = false
+        route = targetRoute
+
+        if !skipTab {
+            updateOrCreateTab(key: "appHome", title: "Accueil", route: targetRoute, inNewTab: inNewTab)
         }
     }
 
@@ -441,6 +458,8 @@ final class AppState: ObservableObject {
 
     private func navigateToRoute(_ target: RouteView) {
         switch target {
+        case .appHome:
+            goAppHome(skipTab: true)
         case .codeHome(let cid):
             goHome(codeId: cid, skipTab: true)
         case .section(let cid, let sid):
@@ -632,6 +651,8 @@ final class AppState: ObservableObject {
     func activateTab(_ tab: AppTab) {
         activeTabId = tab.id
         switch tab.route {
+        case .appHome:
+            goAppHome(skipTab: true)
         case .article(let artId, let nf):
             openArticle(id: artId, notFoundAtDate: nf, skipTab: true)
         case .section(let cId, let sId):
@@ -655,7 +676,7 @@ final class AppState: ObservableObject {
     func closeTab(_ tab: AppTab) {
         guard let idx = tabs.firstIndex(where: { $0.id == tab.id }) else { return }
         if tabs.count <= 1 {
-            goHome(codeId: activeCodeId)
+            goAppHome()
             return
         }
         tabs.remove(at: idx)
@@ -767,14 +788,15 @@ final class AppState: ObservableObject {
         store.saveBookmarks(bookmarks)
     }
 
-    // MARK: - Customizable Quick Access
+    // MARK: - Customizable Quick Access (strictly per code)
 
-    func suggestArticles(query: String, preferredCodeId: String) -> [ArticleSuggestion] {
-        db.suggestArticles(query: query, preferredCodeId: preferredCodeId, date: selectedIsoDate, limit: 8)
+    func suggestArticles(query: String, preferredCodeId: String, restrictToCodeId: String? = nil) -> [ArticleSuggestion] {
+        db.suggestArticles(query: query, preferredCodeId: preferredCodeId, restrictToCodeId: restrictToCodeId, date: selectedIsoDate, limit: 8)
     }
 
     func quickAccessItems(for codeId: String) -> [QuickAccessItem] {
-        customQuickAccess[codeId] ?? defaultQuickAccessByCode[codeId] ?? []
+        let raw = customQuickAccess[codeId] ?? defaultQuickAccessByCode[codeId] ?? []
+        return raw.filter { ($0.targetCodeId ?? codeId) == codeId }
     }
 
     @discardableResult
@@ -786,6 +808,11 @@ final class AppState: ObservableObject {
         targetCodeCourt: String? = nil,
         articleId: String? = nil
     ) -> Bool {
+        if let target = targetCodeId, target != codeId {
+            showToast("Seuls les articles de ce code peuvent être épinglés ici.")
+            return false
+        }
+
         let rawInput = num
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: "^art(?:icle)?\\.?\\s*", with: "", options: [.regularExpression, .caseInsensitive])
@@ -793,16 +820,16 @@ final class AppState: ObservableObject {
         guard !rawInput.isEmpty else { return false }
 
         var resolvedNum = rawInput
-        var resolvedTargetCode = targetCodeId
+        var resolvedTargetCode = codeId
         var resolvedCourt = targetCodeCourt
         var resolvedArticleId = articleId
         var resolvedSubtitle = subtitle.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        // Si l'utilisateur valide sans avoir cliqué une suggestion, on résout automatiquement la meilleure correspondance
+        // Si l'utilisateur valide sans avoir cliqué une suggestion, on résout strictement dans ce code
         if resolvedArticleId == nil {
-            let matches = db.suggestArticles(query: rawInput, preferredCodeId: codeId, date: selectedIsoDate, limit: 1)
+            let matches = db.suggestArticles(query: rawInput, preferredCodeId: codeId, restrictToCodeId: codeId, date: selectedIsoDate, limit: 1)
             guard let best = matches.first else {
-                showToast("Aucun article « \(rawInput) » trouvé dans vos codes activés.")
+                showToast("Aucun article « \(rawInput) » trouvé dans ce code.")
                 return false
             }
             resolvedNum = best.num
@@ -818,22 +845,20 @@ final class AppState: ObservableObject {
             resolvedSubtitle = "Article \(resolvedNum)"
         }
 
-        let effectiveTarget = resolvedTargetCode ?? codeId
         var list = quickAccessItems(for: codeId)
         if let idx = list.firstIndex(where: {
-            ($0.targetCodeId ?? codeId) == effectiveTarget &&
             DatabaseManager.normalizeNum($0.num) == DatabaseManager.normalizeNum(resolvedNum)
         }) {
             list[idx].num = resolvedNum
             list[idx].subtitle = resolvedSubtitle
-            list[idx].targetCodeId = effectiveTarget
+            list[idx].targetCodeId = resolvedTargetCode
             list[idx].targetCodeCourt = resolvedCourt
             list[idx].articleId = resolvedArticleId
         } else {
             list.append(QuickAccessItem(
                 num: resolvedNum,
                 subtitle: resolvedSubtitle,
-                targetCodeId: effectiveTarget,
+                targetCodeId: resolvedTargetCode,
                 targetCodeCourt: resolvedCourt,
                 articleId: resolvedArticleId
             ))

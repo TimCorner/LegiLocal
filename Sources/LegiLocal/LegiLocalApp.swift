@@ -130,7 +130,7 @@ struct RootContentView: View {
 
             ZStack {
                 HStack(spacing: 0) {
-                    if app.showSidebar {
+                    if app.showSidebar && app.route != .appHome {
                         SidebarView()
                             .transition(.move(edge: .leading))
                     }
@@ -154,7 +154,7 @@ struct RootContentView: View {
                 }
 
                 // Floating edge reopen handle for Left Sommaire
-                if !app.showSidebar {
+                if !app.showSidebar && app.route != .appHome {
                     VStack {
                         HStack {
                             Button {
@@ -258,6 +258,8 @@ struct RootContentView: View {
     @ViewBuilder
     private var mainContentView: some View {
         switch app.route {
+        case .appHome:
+            AppHomeView()
         case .codeHome(let codeId):
             CodeHomeView(codeId: codeId)
         case .section:

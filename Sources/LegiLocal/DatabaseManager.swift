@@ -417,8 +417,8 @@ final class DatabaseManager {
         return buildArticleDetail(article: finalArt, date: date)
     }
 
-    /// Suggestions en temps réel façon Google sur tous les codes activés dans la base.
-    func suggestArticles(query: String, preferredCodeId: String, date: String, limit: Int = 8) -> [ArticleSuggestion] {
+    /// Suggestions en temps réel façon Google sur tous les codes activés (ou restreintes à un seul code).
+    func suggestArticles(query: String, preferredCodeId: String, restrictToCodeId: String? = nil, date: String, limit: Int = 8) -> [ArticleSuggestion] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return [] }
 
@@ -455,14 +455,16 @@ final class DatabaseManager {
 
         // Phase 1 : Correspondance par numéro d'article (exacte puis préfixe)
         var stmt: OpaquePointer?
+        let codeFilterSql = restrictToCodeId != nil ? "AND a.code_id = ?" : ""
         let numSql = """
         SELECT a.id, a.code_id, c.titre, c.titre_court, a.num, COALESCE(a.etat, ''), COALESCE(a.texte_plain, '')
         FROM articles a
         JOIN codes c ON c.id = a.code_id
-        WHERE a.num_norm = ?
+        WHERE (a.num_norm = ?
            OR a.num_norm LIKE ?
            OR REPLACE(REPLACE(a.num_norm, '.', ''), ' ', '') = ?
-           OR REPLACE(REPLACE(a.num_norm, '.', ''), ' ', '') LIKE ?
+           OR REPLACE(REPLACE(a.num_norm, '.', ''), ' ', '') LIKE ?)
+           \(codeFilterSql)
         ORDER BY
             CASE
                 WHEN a.num_norm = ? OR REPLACE(REPLACE(a.num_norm, '.', ''), ' ', '') = ? THEN 0
@@ -476,14 +478,18 @@ final class DatabaseManager {
         LIMIT 40
         """
         if sqlite3_prepare_v2(db, numSql, -1, &stmt, nil) == SQLITE_OK {
-            bindText(stmt, 1, norm)
-            bindText(stmt, 2, "\(norm)%")
-            bindText(stmt, 3, compact)
-            bindText(stmt, 4, "\(compact)%")
-            bindText(stmt, 5, norm)
-            bindText(stmt, 6, compact)
-            bindText(stmt, 7, "\(norm)%")
-            bindText(stmt, 8, preferredCodeId)
+            var idx: Int32 = 1
+            bindText(stmt, idx, norm); idx += 1
+            bindText(stmt, idx, "\(norm)%"); idx += 1
+            bindText(stmt, idx, compact); idx += 1
+            bindText(stmt, idx, "\(compact)%"); idx += 1
+            if let restrict = restrictToCodeId {
+                bindText(stmt, idx, restrict); idx += 1
+            }
+            bindText(stmt, idx, norm); idx += 1
+            bindText(stmt, idx, compact); idx += 1
+            bindText(stmt, idx, "\(norm)%"); idx += 1
+            bindText(stmt, idx, preferredCodeId)
             while sqlite3_step(stmt) == SQLITE_ROW && results.count < limit {
                 appendRow(stmt)
             }
@@ -500,7 +506,7 @@ final class DatabaseManager {
                 FROM articles_fts
                 JOIN articles a ON a.id = articles_fts.id
                 JOIN codes c ON c.id = a.code_id
-                WHERE articles_fts MATCH ?
+                WHERE articles_fts MATCH ? \(codeFilterSql)
                 ORDER BY
                     CASE WHEN a.code_id = ? THEN 0 ELSE 1 END,
                     CASE WHEN a.etat = 'VIGUEUR' THEN 0 ELSE 1 END,
@@ -508,8 +514,12 @@ final class DatabaseManager {
                 LIMIT 25
                 """
                 if sqlite3_prepare_v2(db, ftsSql, -1, &stmt, nil) == SQLITE_OK {
-                    bindText(stmt, 1, ftsExpr)
-                    bindText(stmt, 2, preferredCodeId)
+                    var idx: Int32 = 1
+                    bindText(stmt, idx, ftsExpr); idx += 1
+                    if let restrict = restrictToCodeId {
+                        bindText(stmt, idx, restrict); idx += 1
+                    }
+                    bindText(stmt, idx, preferredCodeId)
                     while sqlite3_step(stmt) == SQLITE_ROW && results.count < limit {
                         appendRow(stmt)
                     }
@@ -518,6 +528,7 @@ final class DatabaseManager {
             } else {
                 var conds: [String] = []
                 for _ in tokens { conds.append("a.texte_search LIKE ?") }
+                if restrictToCodeId != nil { conds.append("a.code_id = ?") }
                 let likeSql = """
                 SELECT a.id, a.code_id, c.titre, c.titre_court, a.num, COALESCE(a.etat, ''), COALESCE(a.texte_plain, '')
                 FROM articles a
@@ -532,6 +543,9 @@ final class DatabaseManager {
                 if sqlite3_prepare_v2(db, likeSql, -1, &stmt, nil) == SQLITE_OK {
                     var idx: Int32 = 1
                     for t in tokens { bindText(stmt, idx, "%\(t)%"); idx += 1 }
+                    if let restrict = restrictToCodeId {
+                        bindText(stmt, idx, restrict); idx += 1
+                    }
                     bindText(stmt, idx, preferredCodeId)
                     while sqlite3_step(stmt) == SQLITE_ROW && results.count < limit {
                         appendRow(stmt)

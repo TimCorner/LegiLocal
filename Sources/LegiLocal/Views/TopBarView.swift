@@ -15,20 +15,27 @@ struct TopBarView: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            // Brand + Tricolor indicator
-            HStack(spacing: 8) {
-                VStack(spacing: 0) {
-                    LegiTheme.bleuFrance
-                    Color.gray.opacity(0.35)
-                    LegiTheme.rougeMarianne
-                }
-                .frame(width: 4, height: 20)
-                .clipShape(Capsule())
+            // Brand + Tricolor indicator (clickable -> Accueil)
+            Button {
+                app.goAppHome(inNewTab: AppState.isCommandClick)
+            } label: {
+                HStack(spacing: 8) {
+                    VStack(spacing: 0) {
+                        LegiTheme.bleuFrance
+                        Color.gray.opacity(0.35)
+                        LegiTheme.rougeMarianne
+                    }
+                    .frame(width: 4, height: 20)
+                    .clipShape(Capsule())
 
-                Text("LégiLocal")
-                    .font(.system(size: 14.5, weight: .heavy))
-                    .tracking(-0.3)
+                    Text("LégiLocal")
+                        .font(.system(size: 14.5, weight: .heavy))
+                        .tracking(-0.3)
+                        .foregroundColor(.primary)
+                }
             }
+            .buttonStyle(.plain)
+            .help("Retour à l'accueil")
             .padding(.trailing, 2)
 
             // Browser-style back/forward navigation
@@ -58,8 +65,9 @@ struct TopBarView: View {
                 .help("Suivant (⌘])")
             }
 
-            // Segmented Flat Navigation (Code civil / Code pénal / Autres codes / Favoris / Mes notes)
+            // Segmented Flat Navigation (Accueil / Code civil / Code pénal / Autres / Favoris / Mes notes)
             HStack(spacing: 3) {
+                navButton("Accueil", nav: .appHome, count: nil)
                 navButton("Code civil", nav: .codeCivil, count: nil)
                 navButton("Code pénal", nav: .codePenal, count: nil)
                 if !extraCodes.isEmpty {

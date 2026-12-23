@@ -392,6 +392,7 @@ struct UserDataBackup: Codable {
 // MARK: - Navigation & Tabs
 
 enum PrimaryNav: Hashable {
+    case appHome
     case codeCivil
     case codePenal
     case otherCode(String)
@@ -417,6 +418,7 @@ enum PrimaryNav: Hashable {
 }
 
 enum RouteView: Equatable {
+    case appHome
     case codeHome(String)
     case section(codeId: String, sectionId: String)
     case article(articleId: String, notFoundAtDate: String?)
