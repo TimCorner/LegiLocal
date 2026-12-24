@@ -7,6 +7,7 @@ final class UserDataStore {
     let highlightsURL: URL
     let recentsURL: URL
     let quickAccessURL: URL
+    let judilibreCacheURL: URL
     let userDbURL: URL
 
     init() {
@@ -19,6 +20,7 @@ final class UserDataStore {
         self.highlightsURL = appSupportDir.appendingPathComponent("highlights.json")
         self.recentsURL = appSupportDir.appendingPathComponent("recents.json")
         self.quickAccessURL = appSupportDir.appendingPathComponent("quick_access.json")
+        self.judilibreCacheURL = appSupportDir.appendingPathComponent("judilibre_cache.json")
         self.userDbURL = appSupportDir.appendingPathComponent("codes.sqlite")
     }
 
@@ -99,6 +101,22 @@ final class UserDataStore {
         enc.outputFormatting = [.prettyPrinted, .sortedKeys]
         if let data = try? enc.encode(map) {
             try? data.write(to: quickAccessURL, options: .atomic)
+        }
+    }
+
+    func loadJudilibreCache() -> [String: [JudilibreDecision]] {
+        guard let data = try? Data(contentsOf: judilibreCacheURL),
+              let decoded = try? JSONDecoder().decode([String: [JudilibreDecision]].self, from: data) else {
+            return [:]
+        }
+        return decoded
+    }
+
+    func saveJudilibreCache(_ map: [String: [JudilibreDecision]]) {
+        let enc = JSONEncoder()
+        enc.outputFormatting = [.prettyPrinted, .sortedKeys]
+        if let data = try? enc.encode(map) {
+            try? data.write(to: judilibreCacheURL, options: .atomic)
         }
     }
 

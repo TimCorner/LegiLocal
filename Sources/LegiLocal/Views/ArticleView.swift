@@ -9,6 +9,7 @@ private final class ArticleViewModel: ObservableObject {
     @Published var showLiens: Bool = false
     @Published var liensTab: Int = 0
     @Published var isNotesExpanded: Bool = false
+    @Published var isJudilibreExpanded: Bool = false
     @Published var showHighlighterBar: Bool = false
     @Published var activeTool: HighlighterTool = .none
     @Published var currentSelection: NSRange = NSRange(location: 0, length: 0)
@@ -424,6 +425,25 @@ struct ArticleView: View {
                                     }
 
                                     DsfrOutlineButton(
+                                        title: {
+                                            let c = app.judilibreDecisionsFor(detail: detail).count
+                                            return c > 0 ? "Judilibre (\(c))" : "Judilibre"
+                                        }(),
+                                        icon: "building.columns",
+                                        isActive: vm.isJudilibreExpanded
+                                    ) {
+                                        withAnimation(.easeInOut(duration: 0.18)) {
+                                            vm.isJudilibreExpanded.toggle()
+                                        }
+                                        if vm.isJudilibreExpanded {
+                                            app.loadJudilibreForArticle(detail)
+                                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                                                withAnimation { proxy.scrollTo("judilibre-anchor", anchor: .top) }
+                                            }
+                                        }
+                                    }
+
+                                    DsfrOutlineButton(
                                         title: articleHighlights.isEmpty ? "Surligner" : "Surligner (\(articleHighlights.count))",
                                         icon: "highlighter",
                                         isActive: vm.showHighlighterBar
@@ -490,7 +510,11 @@ struct ArticleView: View {
                         notesCard
                             .id("notes-anchor")
 
-                        // Collapsible Card 2: Liens législatifs & Rétroliens
+                        // Collapsible Card 2: Jurisprudence officielle Judilibre (Cour de cassation)
+                        judilibreCard
+                            .id("judilibre-anchor")
+
+                        // Collapsible Card 3: Liens législatifs & Rétroliens
                         if !detail.liens.isEmpty || !detail.backlinks.isEmpty {
                             liensCard
                                 .id("liens-anchor")
@@ -509,6 +533,7 @@ struct ArticleView: View {
             loadDraftNote()
             vm.showLiens = false
             vm.isNotesExpanded = false
+            vm.isJudilibreExpanded = false
             vm.currentSelection = NSRange(location: 0, length: 0)
         }
     }
@@ -831,16 +856,27 @@ struct ArticleView: View {
                                 .foregroundColor(.secondary)
                             Spacer()
                             Button {
+                                app.triggerSmartPasteAnalysis()
+                            } label: {
+                                Label("Coller & analyser (IA)", systemImage: "sparkles")
+                                    .font(.system(size: 11, weight: .semibold))
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(LegiTheme.accent(scheme))
+                            .controlSize(.mini)
+                            .help("Analyse le presse-papiers (⌘⇧V), extrait les arrêts, vérifie les pourvois sur Judilibre et crée une note structurée si des annotations sont détectées")
+
+                            Button {
                                 if app.importDallozFromClipboard(into: detail) > 0 {
                                     vm.draftNote = app.noteFor(detail: detail)
                                 }
                             } label: {
-                                Label("Coller JS Dalloz", systemImage: "doc.on.clipboard")
+                                Label("Coller JS rapide", systemImage: "doc.on.clipboard")
                                     .font(.system(size: 11, weight: .semibold))
                             }
                             .buttonStyle(.bordered)
                             .controlSize(.mini)
-                            .help("Analyse le presse-papiers copié depuis Dalloz en ligne et extrait automatiquement les arrêts")
+                            .help("Import direct sans aperçu des arrêts copiés dans le presse-papiers")
 
                             Button {
                                 app.openOnDalloz(detail: detail)
@@ -1049,6 +1085,239 @@ struct ArticleView: View {
     }
 
     // MARK: - Collapsible Card 2: Liens législatifs & Rétroliens (« Cité par… »)
+
+    // MARK: - Collapsible Card 2: Jurisprudence officielle Judilibre (Cour de cassation)
+
+    @ViewBuilder
+    private var judilibreCard: some View {
+        let decisions = app.judilibreDecisionsFor(detail: detail)
+        let cardKey = app.noteKey(codeId: article.codeId, numNorm: article.numNorm)
+        let isLoading = (app.judilibreLoadingKey == cardKey)
+
+        VStack(alignment: .leading, spacing: vm.isJudilibreExpanded ? 14 : 0) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.18)) {
+                    vm.isJudilibreExpanded.toggle()
+                }
+                if vm.isJudilibreExpanded {
+                    app.loadJudilibreForArticle(detail)
+                }
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: vm.isJudilibreExpanded ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundColor(.secondary)
+                        .frame(width: 14)
+
+                    Text("Jurisprudence officielle — Judilibre (Cour de cassation)")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundColor(.primary)
+
+                    if isLoading {
+                        ProgressView()
+                            .controlSize(.mini)
+                            .scaleEffect(0.75)
+                    } else if !decisions.isEmpty {
+                        Text("\(decisions.count) arrêt(s)")
+                            .font(.system(size: 11, weight: .bold))
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(LegiTheme.vigueurBg(scheme))
+                            .foregroundColor(LegiTheme.vigueurFg(scheme))
+                            .clipShape(RoundedRectangle(cornerRadius: LegiTheme.badgeRadius, style: .continuous))
+                    } else if !app.isJudilibreConfigured {
+                        Text("API à configurer")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(LegiTheme.accentSoft(scheme))
+                            .foregroundColor(LegiTheme.accent(scheme))
+                            .clipShape(RoundedRectangle(cornerRadius: LegiTheme.badgeRadius, style: .continuous))
+                    }
+
+                    Spacer()
+
+                    Text(vm.isJudilibreExpanded ? "Replier" : "Déplier")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundColor(.secondary)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if vm.isJudilibreExpanded {
+                if !app.isJudilibreConfigured {
+                    HStack(alignment: .center, spacing: 12) {
+                        Image(systemName: "building.columns")
+                            .font(.system(size: 16))
+                            .foregroundColor(LegiTheme.accent(scheme))
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Connectez l'API officielle et gratuite Judilibre (portail PISTE)")
+                                .font(.system(size: 12.5, weight: .bold))
+                            Text("Charge automatiquement les arrêts de la Cour de cassation citant l'article \(article.num) et vérifie les numéros de pourvoi de vos copier-coller.")
+                                .font(.system(size: 11.5))
+                                .foregroundColor(.secondary)
+                        }
+                        Spacer()
+                        Button("Configurer l'API") {
+                            app.isIntegrationsSheetOpen = true
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(LegiTheme.accent(scheme))
+                        .controlSize(.small)
+
+                        if let webURL = ExternalLegalLinks.judilibreURL(codeTitre: detail.code.titre, num: article.num) {
+                            Button("Ouvrir en ligne") {
+                                NSWorkspace.shared.open(webURL)
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        }
+                    }
+                    .padding(12)
+                    .background(LegiTheme.surface(scheme))
+                    .clipShape(RoundedRectangle(cornerRadius: LegiTheme.radius, style: .continuous))
+                } else {
+                    HStack(spacing: 8) {
+                        Text("Décisions publiques de la Cour de cassation citant cet article (mises en cache hors ligne).")
+                            .font(.system(size: 11.5))
+                            .foregroundColor(.secondary)
+                        Spacer()
+                        Button {
+                            app.loadJudilibreForArticle(detail, forceRefresh: true)
+                        } label: {
+                            Label("Actualiser", systemImage: "arrow.clockwise")
+                                .font(.system(size: 11, weight: .semibold))
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                        .disabled(isLoading)
+
+                        Button {
+                            app.isIntegrationsSheetOpen = true
+                        } label: {
+                            Image(systemName: "gearshape")
+                                .font(.system(size: 11))
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                        .help("Paramètres API Judilibre & IA")
+                    }
+
+                    if let err = app.judilibreError {
+                        HStack(spacing: 8) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .foregroundColor(.red)
+                            Text(err)
+                                .font(.system(size: 12))
+                                .textSelection(.enabled)
+                        }
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color.red.opacity(0.1))
+                        .clipShape(RoundedRectangle(cornerRadius: LegiTheme.radius, style: .continuous))
+                    } else if isLoading && decisions.isEmpty {
+                        HStack(spacing: 8) {
+                            ProgressView().controlSize(.small)
+                            Text("Recherche des arrêts de la Cour de cassation...")
+                                .font(.system(size: 12))
+                                .foregroundColor(.secondary)
+                        }
+                        .padding(.vertical, 8)
+                    } else if decisions.isEmpty {
+                        Text("Aucune décision trouvée via Judilibre pour l'article \(article.num) du \(detail.code.titre).")
+                            .font(.system(size: 12))
+                            .foregroundColor(.secondary)
+                    } else {
+                        VStack(alignment: .leading, spacing: 8) {
+                            ForEach(decisions) { dec in
+                                HStack(alignment: .top, spacing: 10) {
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        HStack(spacing: 6) {
+                                            Text(dec.formattedCitation)
+                                                .font(.system(size: app.fsz(12.5), weight: .bold))
+                                                .foregroundColor(LegiTheme.accent(scheme))
+                                                .textSelection(.enabled)
+
+                                            if dec.isPublishedBulletin {
+                                                Text(dec.publicationLabel)
+                                                    .font(.system(size: 9.5, weight: .bold))
+                                                    .padding(.horizontal, 5)
+                                                    .padding(.vertical, 1.5)
+                                                    .background(LegiTheme.vigueurBg(scheme))
+                                                    .foregroundColor(LegiTheme.vigueurFg(scheme))
+                                                    .clipShape(RoundedRectangle(cornerRadius: LegiTheme.badgeRadius, style: .continuous))
+                                            }
+
+                                            if !dec.solution.isEmpty {
+                                                Text(dec.solution)
+                                                    .font(.system(size: 10, weight: .semibold))
+                                                    .padding(.horizontal, 5)
+                                                    .padding(.vertical, 1.5)
+                                                    .background(LegiTheme.canvas(scheme))
+                                                    .overlay(
+                                                        RoundedRectangle(cornerRadius: LegiTheme.badgeRadius, style: .continuous)
+                                                            .stroke(LegiTheme.border(scheme), lineWidth: 1)
+                                                    )
+                                                    .clipShape(RoundedRectangle(cornerRadius: LegiTheme.badgeRadius, style: .continuous))
+                                            }
+                                        }
+
+                                        if !dec.summary.isEmpty {
+                                            Text(dec.summary)
+                                                .font(.system(size: app.fsz(12)))
+                                                .foregroundColor(.secondary)
+                                                .lineLimit(3)
+                                                .textSelection(.enabled)
+                                        }
+                                    }
+
+                                    Spacer(minLength: 6)
+
+                                    VStack(alignment: .trailing, spacing: 5) {
+                                        Button {
+                                            app.addJudilibreDecisionToNote(dec, for: detail)
+                                            vm.draftNote = app.noteFor(detail: detail)
+                                        } label: {
+                                            Label("Ajouter", systemImage: "plus")
+                                                .font(.system(size: 11, weight: .semibold))
+                                        }
+                                        .buttonStyle(.borderedProminent)
+                                        .tint(LegiTheme.accent(scheme))
+                                        .controlSize(.mini)
+
+                                        if let url = dec.officialURL {
+                                            Button("Décision") {
+                                                NSWorkspace.shared.open(url)
+                                            }
+                                            .buttonStyle(.bordered)
+                                            .controlSize(.mini)
+                                        }
+                                    }
+                                }
+                                .padding(10)
+                                .background(LegiTheme.surface(scheme))
+                                .overlay(alignment: .leading) {
+                                    Rectangle()
+                                        .fill(dec.isPublishedBulletin ? LegiTheme.vigueurFg(scheme) : LegiTheme.accent(scheme))
+                                        .frame(width: 3)
+                                }
+                                .clipShape(RoundedRectangle(cornerRadius: LegiTheme.badgeRadius, style: .continuous))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, vm.isJudilibreExpanded ? 18 : 13)
+        .background(LegiTheme.canvas(scheme))
+        .overlay(
+            RoundedRectangle(cornerRadius: LegiTheme.radius, style: .continuous)
+                .stroke(LegiTheme.border(scheme), lineWidth: 1)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: LegiTheme.radius, style: .continuous))
+    }
 
     @ViewBuilder
     private var liensCard: some View {

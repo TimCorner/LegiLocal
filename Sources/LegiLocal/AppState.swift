@@ -119,11 +119,54 @@ final class AppState: ObservableObject {
 
     // Extra sheets & Dalloz portal URL
     @Published var isDallozBatchSheetOpen: Bool = false
+    @Published var isIntegrationsSheetOpen: Bool = false
+    @Published var isSmartAnalysisSheetOpen: Bool = false
     @Published var dallozBaseURL: String = "https://www.dalloz.fr" {
         didSet {
             UserDefaults.standard.set(dallozBaseURL, forKey: "legilocal.dallozBaseURL")
         }
     }
+
+    // API Judilibre (Cour de cassation) & Assistant IA configuration
+    let judilibreClient = JudilibreClient()
+    @Published var judilibreAuthMode: JudilibreAuthMode = .keyId {
+        didSet { UserDefaults.standard.set(judilibreAuthMode.rawValue, forKey: "legilocal.judilibreAuthMode") }
+    }
+    @Published var judilibreEnvironment: JudilibreEnvironment = .production {
+        didSet { UserDefaults.standard.set(judilibreEnvironment.rawValue, forKey: "legilocal.judilibreEnv") }
+    }
+    @Published var judilibreKeyId: String = "" {
+        didSet { UserDefaults.standard.set(judilibreKeyId, forKey: "legilocal.judilibreKeyId") }
+    }
+    @Published var judilibreClientId: String = "" {
+        didSet { UserDefaults.standard.set(judilibreClientId, forKey: "legilocal.judilibreClientId") }
+    }
+    @Published var judilibreClientSecret: String = "" {
+        didSet { UserDefaults.standard.set(judilibreClientSecret, forKey: "legilocal.judilibreClientSecret") }
+    }
+    @Published var geminiApiKey: String = "" {
+        didSet { UserDefaults.standard.set(geminiApiKey, forKey: "legilocal.geminiApiKey") }
+    }
+
+    // Judilibre cached results & loading state
+    @Published var judilibreCache: [String: [JudilibreDecision]] = [:]
+    @Published var judilibreLoadingKey: String? = nil
+    @Published var judilibreError: String? = nil
+
+    // Smart JS clipboard watch & analysis
+    @Published var isSmartClipboardWatchEnabled: Bool = false {
+        didSet {
+            UserDefaults.standard.set(isSmartClipboardWatchEnabled, forKey: "legilocal.smartClipboardWatch")
+            updateClipboardWatchTimer()
+        }
+    }
+    @Published var pendingSmartAnalysis: SmartJSAnalysisResult? = nil
+    @Published var isSmartAnalysisEnriching: Bool = false
+    @Published var isSmartAnalysisRefiningGemini: Bool = false
+    @Published var smartAnalysisError: String? = nil
+    private var clipboardWatchTimer: Timer?
+    private var lastObservedChangeCount: Int = 0
+    private var lastSelfCopiedString: String = ""
 
     // Toast notification
     @Published var toastMessage: String?
@@ -184,12 +227,30 @@ final class AppState: ObservableObject {
            !savedDalloz.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             self.dallozBaseURL = savedDalloz
         }
+        if let rawMode = UserDefaults.standard.string(forKey: "legilocal.judilibreAuthMode"),
+           let mode = JudilibreAuthMode(rawValue: rawMode) {
+            self.judilibreAuthMode = mode
+        }
+        if let rawEnv = UserDefaults.standard.string(forKey: "legilocal.judilibreEnv"),
+           let env = JudilibreEnvironment(rawValue: rawEnv) {
+            self.judilibreEnvironment = env
+        }
+        self.judilibreKeyId = UserDefaults.standard.string(forKey: "legilocal.judilibreKeyId") ?? ""
+        self.judilibreClientId = UserDefaults.standard.string(forKey: "legilocal.judilibreClientId") ?? ""
+        self.judilibreClientSecret = UserDefaults.standard.string(forKey: "legilocal.judilibreClientSecret") ?? ""
+        self.geminiApiKey = UserDefaults.standard.string(forKey: "legilocal.geminiApiKey") ?? ""
+        self.isSmartClipboardWatchEnabled = UserDefaults.standard.bool(forKey: "legilocal.smartClipboardWatch")
 
         self.bookmarks = store.loadBookmarks()
         self.notes = store.loadNotes()
         self.highlights = store.loadHighlights()
         self.recentArticles = store.loadRecents()
         self.customQuickAccess = store.loadQuickAccess()
+        self.judilibreCache = store.loadJudilibreCache()
+        self.lastObservedChangeCount = NSPasteboard.general.changeCount
+        if self.isSmartClipboardWatchEnabled {
+            updateClipboardWatchTimer()
+        }
 
         openBestDatabase()
         refreshSommaire(codeId: LegiCodeID.civil)
@@ -210,6 +271,7 @@ final class AppState: ObservableObject {
         ) { [weak self] _ in
             Task { @MainActor in
                 self?.dilaProcess?.terminate()
+                self?.clipboardWatchTimer?.invalidate()
             }
         }
 
@@ -314,6 +376,14 @@ final class AppState: ObservableObject {
 
     func childSections(of parentId: String) -> [SectionItem] {
         sectionsCache[parentId] ?? []
+    }
+
+    func fetchCodeSections(codeId: String, parentId: String) -> [SectionItem] {
+        db.getSections(codeId: codeId, parentId: parentId, date: selectedIsoDate, showAbrogated: showAbrogated)
+    }
+
+    func fetchSectionArticles(sectionId: String) -> [ArticleItem] {
+        db.getSectionArticles(sectionId: sectionId, date: selectedIsoDate, showAbrogated: showAbrogated)
     }
 
     // MARK: - Navigation & Tabs
@@ -1023,8 +1093,10 @@ final class AppState: ObservableObject {
             return
         }
         let searchTerm = "art. \(detail.article.num)"
+        lastSelfCopiedString = searchTerm
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(searchTerm, forType: .string)
+        lastObservedChangeCount = NSPasteboard.general.changeCount
         NSWorkspace.shared.open(url)
         showToast("Ouvert sur Dalloz (« \(searchTerm) » copié pour ⌘F).")
     }
@@ -1548,11 +1620,313 @@ final class AppState: ObservableObject {
         showToast("Surlignages effacés pour cet article.")
     }
 
+    // MARK: - API Judilibre (Cour de cassation)
+
+    var judilibreCredentials: JudilibreClient.Credentials {
+        JudilibreClient.Credentials(
+            authMode: judilibreAuthMode,
+            environment: judilibreEnvironment,
+            keyId: judilibreKeyId,
+            clientId: judilibreClientId,
+            clientSecret: judilibreClientSecret
+        )
+    }
+
+    var isJudilibreConfigured: Bool {
+        switch judilibreAuthMode {
+        case .keyId:
+            return !judilibreKeyId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        case .oauth2:
+            return !judilibreClientId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+                   !judilibreClientSecret.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+    }
+
+    var isGeminiConfigured: Bool {
+        !geminiApiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    func judilibreDecisionsFor(detail: ArticleDetail) -> [JudilibreDecision] {
+        let key = noteKey(codeId: detail.article.codeId, numNorm: detail.article.numNorm)
+        return judilibreCache[key] ?? []
+    }
+
+    func loadJudilibreForArticle(_ detail: ArticleDetail, forceRefresh: Bool = false) {
+        let key = noteKey(codeId: detail.article.codeId, numNorm: detail.article.numNorm)
+        judilibreError = nil
+
+        if !forceRefresh, let cached = judilibreCache[key], !cached.isEmpty {
+            return
+        }
+        guard isJudilibreConfigured else {
+            return
+        }
+
+        judilibreLoadingKey = key
+        let creds = judilibreCredentials
+        let codeTitre = detail.code.titre
+        let num = detail.article.num
+
+        Task {
+            do {
+                let decisions = try await judilibreClient.searchForArticle(
+                    codeTitre: codeTitre,
+                    num: num,
+                    credentials: creds,
+                    pageSize: 12
+                )
+                self.judilibreCache[key] = decisions
+                self.store.saveJudilibreCache(self.judilibreCache)
+                if self.judilibreLoadingKey == key {
+                    self.judilibreLoadingKey = nil
+                }
+            } catch {
+                if self.judilibreLoadingKey == key {
+                    self.judilibreLoadingKey = nil
+                }
+                self.judilibreError = error.localizedDescription
+            }
+        }
+    }
+
+    func addJudilibreDecisionToNote(_ decision: JudilibreDecision, for detail: ArticleDetail) {
+        var note = noteFor(detail: detail)
+        let entry = decision.toJurisprudenceEntry()
+        let exists = note.jurisprudences.contains {
+            (!decision.number.isEmpty && $0.ref.contains(decision.number)) ||
+            $0.ref.caseInsensitiveCompare(entry.ref) == .orderedSame
+        }
+        guard !exists else {
+            showToast("Cet arrêt est déjà présent dans votre note.")
+            return
+        }
+        note.jurisprudences.append(entry)
+        if !note.tags.contains(where: { $0.caseInsensitiveCompare("Judilibre") == .orderedSame }) {
+            note.tags.append("Judilibre")
+        }
+        saveNote(note)
+        showToast("Arrêt \(decision.formattedChamber) ajouté à votre note !")
+    }
+
+    func testJudilibreConnection() async -> Result<Int, Error> {
+        do {
+            let total = try await judilibreClient.testConnection(credentials: judilibreCredentials)
+            return .success(total)
+        } catch {
+            return .failure(error)
+        }
+    }
+
+    // MARK: - Smart Clipboard Watch & AI JS Detection
+
+    private func updateClipboardWatchTimer() {
+        clipboardWatchTimer?.invalidate()
+        clipboardWatchTimer = nil
+        guard isSmartClipboardWatchEnabled else { return }
+
+        lastObservedChangeCount = NSPasteboard.general.changeCount
+        let timer = Timer(timeInterval: 0.85, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.pollClipboardForJurisprudence()
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        clipboardWatchTimer = timer
+    }
+
+    private func pollClipboardForJurisprudence() {
+        guard isSmartClipboardWatchEnabled else { return }
+        let pb = NSPasteboard.general
+        guard pb.changeCount != lastObservedChangeCount else { return }
+        lastObservedChangeCount = pb.changeCount
+
+        guard let text = pb.string(forType: .string) else { return }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed != lastSelfCopiedString else { return }
+
+        if SmartJurisprudenceAnalyzer.looksLikeJurisprudenceOrAnnotation(trimmed) {
+            analyzeAndPrepareSmartJS(rawText: trimmed, openSheet: false)
+        }
+    }
+
+    func triggerSmartPasteAnalysis() {
+        guard let raw = NSPasteboard.general.string(forType: .string),
+              !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            showToast("Le presse-papiers est vide. Copiez d'abord une jurisprudence ou annotation.")
+            return
+        }
+        analyzeAndPrepareSmartJS(rawText: raw, openSheet: true)
+    }
+
+    func analyzeAndPrepareSmartJS(rawText: String, openSheet: Bool) {
+        smartAnalysisError = nil
+        let analysis = SmartJurisprudenceAnalyzer.analyze(
+            rawText: rawText,
+            activeArticle: currentArticle,
+            availableCodes: availableCodes
+        )
+        pendingSmartAnalysis = analysis
+        if openSheet {
+            isSmartAnalysisSheetOpen = true
+        }
+
+        // Enrichissement automatique via API Judilibre sur les numéros de pourvoi détectés
+        if isJudilibreConfigured && !analysis.extractedPourvois.isEmpty {
+            let analysisId = analysis.id
+            let pourvois = Array(analysis.extractedPourvois.prefix(4))
+            let creds = judilibreCredentials
+            isSmartAnalysisEnriching = true
+
+            Task {
+                var matches: [JudilibreDecision] = []
+                for p in pourvois {
+                    if let found = try? await self.judilibreClient.lookupByPourvoi(pourvoi: p, credentials: creds) {
+                        matches.append(found)
+                    }
+                }
+                self.isSmartAnalysisEnriching = false
+                if var current = self.pendingSmartAnalysis, current.id == analysisId {
+                    current.judilibreMatches = matches
+                    self.pendingSmartAnalysis = current
+                }
+            }
+        }
+    }
+
+    func refinePendingAnalysisWithGemini() {
+        guard let current = pendingSmartAnalysis, isGeminiConfigured else {
+            smartAnalysisError = "Renseignez une clé API Gemini dans Intégrations (Judilibre / IA)."
+            return
+        }
+        let analysisId = current.id
+        let label = "\(current.detectedCodeTitre), art. \(current.detectedArticleNum.isEmpty ? "?" : current.detectedArticleNum)"
+        let apiKey = geminiApiKey
+        isSmartAnalysisRefiningGemini = true
+        smartAnalysisError = nil
+
+        Task {
+            do {
+                let refined = try await SmartJurisprudenceAnalyzer.refineWithGemini(
+                    rawText: current.rawText,
+                    articleLabel: label,
+                    apiKey: apiKey
+                )
+                self.isSmartAnalysisRefiningGemini = false
+                if var latest = self.pendingSmartAnalysis, latest.id == analysisId {
+                    if !refined.jurisprudences.isEmpty {
+                        latest.jurisprudences = refined.jurisprudences
+                    }
+                    if !refined.noteText.isEmpty {
+                        latest.generatedNoteText = refined.noteText
+                        latest.hasAnnotations = true
+                    }
+                    if !refined.tags.isEmpty {
+                        var merged = latest.suggestedTags
+                        for t in refined.tags where !merged.contains(where: { $0.caseInsensitiveCompare(t) == .orderedSame }) {
+                            merged.append(t)
+                        }
+                        latest.suggestedTags = merged
+                    }
+                    latest.usedGemini = true
+                    self.pendingSmartAnalysis = latest
+                }
+            } catch {
+                self.isSmartAnalysisRefiningGemini = false
+                self.smartAnalysisError = error.localizedDescription
+            }
+        }
+    }
+
+    func dismissSmartAnalysis() {
+        pendingSmartAnalysis = nil
+        isSmartAnalysisSheetOpen = false
+        smartAnalysisError = nil
+    }
+
+    func commitSmartAnalysis(
+        _ result: SmartJSAnalysisResult,
+        targetCodeId: String,
+        targetArticleNum: String,
+        selectedEntries: [JurisprudenceEntry],
+        customNoteText: String,
+        selectedTags: [String],
+        paperRef: String
+    ) {
+        let cleanNum = targetArticleNum
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "^art(?:icle)?\\.?\\s*", with: "", options: [.regularExpression, .caseInsensitive])
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanNum.isEmpty else {
+            showToast("Veuillez indiquer le numéro d'article cible.")
+            return
+        }
+
+        let norm = DatabaseManager.normalizeNum(cleanNum)
+        let key = noteKey(codeId: targetCodeId, numNorm: norm)
+        let codeItem = db.getCode(id: targetCodeId)
+        let resolvedArticleId = db.getArticleByNum(codeId: targetCodeId, num: cleanNum, date: selectedIsoDate)?.article.id ?? ""
+
+        var note = notes[key] ?? ArticleNote(
+            noteKey: key,
+            articleId: resolvedArticleId,
+            codeId: targetCodeId,
+            codeTitre: codeItem.titre,
+            num: cleanNum,
+            paperRef: "",
+            content: "",
+            jurisprudences: [],
+            tags: [],
+            updatedAt: ISO8601DateFormatter().string(from: Date())
+        )
+
+        var addedJp = 0
+        let existingKeys = Set(note.jurisprudences.map { "\($0.ref.lowercased())|\($0.summary.prefix(50).lowercased())" })
+        for entry in selectedEntries {
+            let k = "\(entry.ref.lowercased())|\(entry.summary.prefix(50).lowercased())"
+            if !existingKeys.contains(k) {
+                note.jurisprudences.append(entry)
+                addedJp += 1
+            }
+        }
+
+        let cleanNote = customNoteText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleanNote.isEmpty {
+            let existingBody = note.content.trimmingCharacters(in: .whitespacesAndNewlines)
+            if existingBody.isEmpty {
+                note.content = cleanNote
+            } else if !existingBody.contains(cleanNote) {
+                note.content = "\(existingBody)\n\n---\n\(cleanNote)"
+            }
+        }
+
+        let cleanPaper = paperRef.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleanPaper.isEmpty && note.paperRef.trimmingCharacters(in: .whitespaces).isEmpty {
+            note.paperRef = cleanPaper
+        }
+
+        for tag in selectedTags {
+            let t = tag.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !t.isEmpty && !note.tags.contains(where: { $0.caseInsensitiveCompare(t) == .orderedSame }) {
+                note.tags.append(t)
+            }
+        }
+
+        saveNote(note)
+        pendingSmartAnalysis = nil
+        isSmartAnalysisSheetOpen = false
+        smartAnalysisError = nil
+
+        let notePart = !cleanNote.isEmpty ? " + note d'annotations" : ""
+        showToast("Enregistré sur art. \(cleanNum) (\(codeItem.titreCourt)) : \(addedJp) arrêt(s)\(notePart).")
+    }
+
     // MARK: - Clipboard
 
     func copyText(_ text: String, toast: String) {
+        lastSelfCopiedString = text
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
+        lastObservedChangeCount = NSPasteboard.general.changeCount
         showToast(toast)
     }
 

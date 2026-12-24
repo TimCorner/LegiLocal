@@ -300,7 +300,12 @@ final class DatabaseManager {
         }
 
         let childSections = getSections(codeId: codeId, parentId: sectionId, date: date, showAbrogated: showAbrogated)
+        let articles = getSectionArticles(sectionId: sectionId, date: date, showAbrogated: showAbrogated)
 
+        return SectionDetail(code: code, section: section, breadcrumb: breadcrumb, childSections: childSections, articles: articles)
+    }
+
+    func getSectionArticles(sectionId: String, date: String, showAbrogated: Bool) -> [ArticleItem] {
         let artSql = """
         SELECT id, code_id, COALESCE(section_id, ''), num, num_norm, version_group,
                COALESCE(etat, ''), COALESCE(date_debut, ''), COALESCE(date_fin, ''),
@@ -342,8 +347,7 @@ final class DatabaseManager {
             }
             articles = orderKeys.compactMap { byNum[$0] }
         }
-
-        return SectionDetail(code: code, section: section, breadcrumb: breadcrumb, childSections: childSections, articles: articles)
+        return articles
     }
 
     // MARK: - Articles & Chronologie

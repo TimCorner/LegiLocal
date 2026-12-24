@@ -180,6 +180,42 @@ struct TopBarView: View {
                         .environmentObject(app)
                 }
 
+                // Smart JS Clipboard Watch pill (opt-in)
+                Button {
+                    app.isSmartClipboardWatchEnabled.toggle()
+                    app.showToast(
+                        app.isSmartClipboardWatchEnabled
+                            ? "Veille JS activée : copiez un arrêt ou annotation pour le détecter."
+                            : "Veille JS désactivée."
+                    )
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "sparkles")
+                            .font(.system(size: 11.5 * s, weight: .bold))
+                        Text("Veille JS")
+                            .font(.system(size: 12 * s, weight: .semibold))
+                    }
+                    .padding(.horizontal, 9 * s)
+                    .frame(height: (30 * s).rounded())
+                    .background(app.isSmartClipboardWatchEnabled ? LegiTheme.accentSoft(scheme) : LegiTheme.surface(scheme))
+                    .foregroundColor(app.isSmartClipboardWatchEnabled ? LegiTheme.accent(scheme) : .secondary)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: LegiTheme.radius, style: .continuous)
+                            .stroke(app.isSmartClipboardWatchEnabled ? LegiTheme.accent(scheme) : LegiTheme.border(scheme), lineWidth: 1)
+                    )
+                    .clipShape(RoundedRectangle(cornerRadius: LegiTheme.radius, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .help("Activer/désactiver la détection automatique des jurisprudences copiées (clic droit pour configurer Judilibre & IA)")
+                .contextMenu {
+                    Button("Analyser le presse-papiers maintenant (⌘⇧V)") {
+                        app.triggerSmartPasteAnalysis()
+                    }
+                    Button("Configurer Judilibre & IA...") {
+                        app.isIntegrationsSheetOpen = true
+                    }
+                }
+
                 // DB Status pill
                 Button {
                     app.isDbSheetOpen = true

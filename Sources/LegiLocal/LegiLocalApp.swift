@@ -38,6 +38,15 @@ struct LegiLocalApp: App {
                     appState.isSearchPopoverOpen = true
                 }
                 .keyboardShortcut("k", modifiers: .command)
+
+                Button("Analyser le presse-papiers JS (IA)") {
+                    appState.triggerSmartPasteAnalysis()
+                }
+                .keyboardShortcut("v", modifiers: [.command, .shift])
+
+                Button("API Judilibre & Assistant IA…") {
+                    appState.isIntegrationsSheetOpen = true
+                }
             }
             CommandMenu("Onglets") {
                 Button("Nouvel onglet") {
@@ -239,6 +248,22 @@ struct RootContentView: View {
                     }
                 }
 
+                // Floating Smart JS Detection Banner (opt-in clipboard watch)
+                if let pending = app.pendingSmartAnalysis, !app.isSmartAnalysisSheetOpen {
+                    VStack {
+                        Spacer()
+                        HStack {
+                            Spacer()
+                            SmartJSBannerView(result: pending)
+                                .environmentObject(app)
+                            Spacer()
+                        }
+                        .padding(.horizontal, 20)
+                        .padding(.bottom, app.toastMessage == nil ? 16 : 62)
+                    }
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+
                 // Bottom-right Toast
                 if let msg = app.toastMessage {
                     VStack {
@@ -265,6 +290,14 @@ struct RootContentView: View {
         }
         .sheet(isPresented: $app.isDallozBatchSheetOpen) {
             DallozBatchImportSheetView()
+                .environmentObject(app)
+        }
+        .sheet(isPresented: $app.isSmartAnalysisSheetOpen) {
+            SmartJSImportSheetView()
+                .environmentObject(app)
+        }
+        .sheet(isPresented: $app.isIntegrationsSheetOpen) {
+            IntegrationsSheetView()
                 .environmentObject(app)
         }
         .sheet(isPresented: Binding(

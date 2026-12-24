@@ -484,12 +484,61 @@ struct AppHomeView: View {
 
 // MARK: - Code Home View
 
+@MainActor
 private final class CodeHomeViewModel: ObservableObject {
     @Published var isEditingQuick: Bool = false
     @Published var newNum: String = ""
     @Published var newSubtitle: String = ""
     @Published var suggestions: [ArticleSuggestion] = []
     @Published var selectedSuggestion: ArticleSuggestion? = nil
+
+    // Menu dépliant façon Légifrance (Livres → Titres → Chapitres → Sections → Articles)
+    @Published var expandedSections: Set<String> = []
+    @Published var rootSections: [SectionItem] = []
+    @Published var childSectionsCache: [String: [SectionItem]] = [:]
+    @Published var sectionArticlesCache: [String: [ArticleItem]] = [:]
+    @Published var treeFilter: String = ""
+    @Published var loadedSignature: String = ""
+
+    func syncIfNeeded(codeId: String, app: AppState) {
+        let sig = "\(codeId)|\(app.selectedIsoDate)|\(app.showAbrogated)|\(app.dbInfo?.dbPath ?? "")"
+        guard loadedSignature != sig else { return }
+        loadedSignature = sig
+        expandedSections.removeAll()
+        childSectionsCache.removeAll()
+        sectionArticlesCache.removeAll()
+        rootSections = app.fetchCodeSections(codeId: codeId, parentId: codeId)
+    }
+
+    func toggleSection(_ section: SectionItem, codeId: String, app: AppState) {
+        if expandedSections.contains(section.id) {
+            expandedSections.remove(section.id)
+        } else {
+            expandedSections.insert(section.id)
+            if childSectionsCache[section.id] == nil {
+                childSectionsCache[section.id] = app.fetchCodeSections(codeId: codeId, parentId: section.id)
+            }
+            if sectionArticlesCache[section.id] == nil {
+                sectionArticlesCache[section.id] = app.fetchSectionArticles(sectionId: section.id)
+            }
+        }
+    }
+
+    func expandRootSections(codeId: String, app: AppState) {
+        for sec in rootSections {
+            expandedSections.insert(sec.id)
+            if childSectionsCache[sec.id] == nil {
+                childSectionsCache[sec.id] = app.fetchCodeSections(codeId: codeId, parentId: sec.id)
+            }
+            if sectionArticlesCache[sec.id] == nil {
+                sectionArticlesCache[sec.id] = app.fetchSectionArticles(sectionId: sec.id)
+            }
+        }
+    }
+
+    func collapseAll() {
+        expandedSections.removeAll()
+    }
 }
 
 struct CodeHomeView: View {
@@ -879,6 +928,127 @@ struct CodeHomeView: View {
                         }
                     }
                 }
+
+                // Menu dépliant façon Légifrance : toutes les sections et tous les articles du code
+                // (les articles épinglés et récents restent également présents ici, en double)
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 10) {
+                        Text("SOMMAIRE & ARTICLES DU CODE")
+                            .font(.system(size: app.fsz(11), weight: .bold))
+                            .tracking(0.5)
+                            .foregroundColor(.secondary)
+
+                        Spacer()
+
+                        HStack(spacing: 6) {
+                            Image(systemName: "line.3.horizontal.decrease")
+                                .font(.system(size: app.fsz(11)))
+                                .foregroundColor(.secondary)
+                            TextField("Filtrer un livre, chapitre…", text: $vm.treeFilter)
+                                .textFieldStyle(.plain)
+                                .font(.system(size: app.fsz(12)))
+                            if !vm.treeFilter.isEmpty {
+                                Button {
+                                    vm.treeFilter = ""
+                                } label: {
+                                    Image(systemName: "xmark.circle.fill")
+                                        .font(.system(size: app.fsz(11)))
+                                        .foregroundColor(.secondary)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.horizontal, 9)
+                        .frame(width: 240, height: app.sz(26))
+                        .background(LegiTheme.surface(scheme))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: LegiTheme.radius, style: .continuous)
+                                .stroke(LegiTheme.border(scheme), lineWidth: 1)
+                        )
+                        .clipShape(RoundedRectangle(cornerRadius: LegiTheme.radius, style: .continuous))
+
+                        if !vm.expandedSections.isEmpty {
+                            Button("Tout replier") {
+                                withAnimation(.easeInOut(duration: 0.16)) {
+                                    vm.collapseAll()
+                                }
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        }
+                    }
+
+                    let filterQuery = vm.treeFilter.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let displayedRoots = vm.rootSections.filter { sec in
+                        guard !filterQuery.isEmpty else { return true }
+                        return sec.titre.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "fr_FR"))
+                            .contains(filterQuery.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "fr_FR")))
+                    }
+
+                    if displayedRoots.isEmpty {
+                        Text(vm.rootSections.isEmpty ? "Aucune section disponible pour cette date." : "Aucune section ne correspond à « \(filterQuery) ».")
+                            .font(.system(size: app.fsz(12.5)))
+                            .foregroundColor(.secondary)
+                            .padding(14)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(LegiTheme.surface(scheme))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: LegiTheme.radius, style: .continuous)
+                                    .stroke(LegiTheme.border(scheme), lineWidth: 1)
+                            )
+                            .clipShape(RoundedRectangle(cornerRadius: LegiTheme.radius, style: .continuous))
+                    } else {
+                        VStack(alignment: .leading, spacing: 0) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                ForEach(displayedRoots) { sec in
+                                    CodeAccordionNodeView(
+                                        section: sec,
+                                        codeId: codeId,
+                                        depth: 0,
+                                        vm: vm
+                                    )
+                                }
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 12)
+
+                            Divider()
+
+                            HStack {
+                                Button {
+                                    withAnimation(.easeInOut(duration: 0.16)) {
+                                        if vm.expandedSections.isEmpty {
+                                            vm.expandRootSections(codeId: codeId, app: app)
+                                        } else {
+                                            vm.collapseAll()
+                                        }
+                                    }
+                                } label: {
+                                    Text(vm.expandedSections.isEmpty ? "+ Déplier les livres" : "− Tout replier")
+                                        .font(.system(size: app.fsz(12), weight: .semibold))
+                                        .foregroundColor(LegiTheme.accent(scheme))
+                                }
+                                .buttonStyle(.plain)
+
+                                Spacer()
+
+                                Text("Cliquez sur un carré pour plier / déplier")
+                                    .font(.system(size: app.fsz(11)))
+                                    .foregroundColor(.secondary)
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 9)
+                            .background(LegiTheme.surface(scheme).opacity(0.6))
+                        }
+                        .background(LegiTheme.canvas(scheme))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: LegiTheme.radius, style: .continuous)
+                                .stroke(LegiTheme.border(scheme), lineWidth: 1)
+                        )
+                        .clipShape(RoundedRectangle(cornerRadius: LegiTheme.radius, style: .continuous))
+                    }
+                }
+                .padding(.top, 10)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, app.showSidebar ? 28 : 20)
@@ -886,6 +1056,21 @@ struct CodeHomeView: View {
             .padding(.bottom, 60)
         }
         .background(LegiTheme.canvas(scheme))
+        .onAppear {
+            vm.syncIfNeeded(codeId: codeId, app: app)
+        }
+        .onChange(of: codeId) { _, newId in
+            vm.syncIfNeeded(codeId: newId, app: app)
+        }
+        .onChange(of: app.selectedIsoDate) { _, _ in
+            vm.syncIfNeeded(codeId: codeId, app: app)
+        }
+        .onChange(of: app.showAbrogated) { _, _ in
+            vm.syncIfNeeded(codeId: codeId, app: app)
+        }
+        .onChange(of: app.dbInfo?.dbPath ?? "") { _, _ in
+            vm.syncIfNeeded(codeId: codeId, app: app)
+        }
     }
 
     private func addQuickItem() {
@@ -920,6 +1105,237 @@ struct CodeHomeView: View {
         vm.newSubtitle = ""
         vm.selectedSuggestion = nil
         vm.suggestions = []
+    }
+}
+
+// MARK: - Flow Layout for Enriched Article Chips (Proposition n°2)
+
+private struct FlowChipLayout: Layout {
+    var horizontalSpacing: CGFloat = 6
+    var verticalSpacing: CGFloat = 6
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxWidth = proposal.width ?? .infinity
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var rowHeight: CGFloat = 0
+        var usedWidth: CGFloat = 0
+
+        for view in subviews {
+            let size = view.sizeThatFits(.unspecified)
+            if x > 0 && x + size.width > maxWidth {
+                y += rowHeight + verticalSpacing
+                x = 0
+                rowHeight = 0
+            }
+            x += size.width + horizontalSpacing
+            rowHeight = max(rowHeight, size.height)
+            usedWidth = max(usedWidth, x - horizontalSpacing)
+        }
+        return CGSize(width: maxWidth.isFinite ? maxWidth : usedWidth, height: y + rowHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x: CGFloat = bounds.minX
+        var y: CGFloat = bounds.minY
+        var rowHeight: CGFloat = 0
+
+        for view in subviews {
+            let size = view.sizeThatFits(.unspecified)
+            if x > bounds.minX && x + size.width > bounds.maxX {
+                y += rowHeight + verticalSpacing
+                x = bounds.minX
+                rowHeight = 0
+            }
+            view.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
+            x += size.width + horizontalSpacing
+            rowHeight = max(rowHeight, size.height)
+        }
+    }
+}
+
+// MARK: - Légifrance-style Collapsible Code Tree Node (Proposition n°2 — Puces enrichies)
+
+private struct CodeAccordionNodeView: View {
+    @EnvironmentObject var app: AppState
+    @Environment(\.colorScheme) private var scheme
+    let section: SectionItem
+    let codeId: String
+    let depth: Int
+    @ObservedObject var vm: CodeHomeViewModel
+
+    private var isExpanded: Bool { vm.expandedSections.contains(section.id) }
+    private var isAbrogated: Bool {
+        section.etat == "ABROGE" || (!section.dateFin.isEmpty && section.dateFin != "2999-01-01" && section.dateFin <= app.selectedIsoDate)
+    }
+
+    var body: some View {
+        let s = min(CGFloat(app.uiScale), 1.25)
+        let boxSize: CGFloat = (18 * s).rounded()
+        let guideInset: CGFloat = (boxSize / 2).rounded()
+        let isLeaf = section.childSectionCount == 0
+        let children = isExpanded ? (vm.childSectionsCache[section.id] ?? []) : []
+        let articles = isExpanded ? (vm.sectionArticlesCache[section.id] ?? []) : []
+        let highlightRow = isExpanded && isLeaf
+
+        VStack(alignment: .leading, spacing: 0) {
+            // En-tête de section (carré encadré Bleu France + chevron, façon Légifrance)
+            HStack(alignment: .center, spacing: 8 * s) {
+                if isLeaf && highlightRow {
+                    Rectangle()
+                        .fill(LegiTheme.accent(scheme))
+                        .frame(width: 3, height: (18 * s).rounded())
+                        .padding(.horizontal, (boxSize - 3) / 2)
+                } else {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                            .fill(LegiTheme.canvas(scheme))
+                            .frame(width: boxSize, height: boxSize)
+                        RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                            .stroke(LegiTheme.accent(scheme), lineWidth: 1)
+                            .frame(width: boxSize, height: boxSize)
+                        Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
+                            .font(.system(size: (9 * s).rounded(), weight: .semibold))
+                            .foregroundColor(LegiTheme.accent(scheme))
+                    }
+                }
+
+                Text(section.titre)
+                    .font(.system(size: app.fsz(depth == 0 ? 13.5 : 13), weight: .bold, design: app.readingFontDesign))
+                    .foregroundColor(isAbrogated ? .secondary : .primary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Spacer(minLength: 8)
+
+                if section.articleCount > 0 {
+                    Text("\(section.articleCount) art.")
+                        .font(.system(size: app.fsz(10.5), weight: .semibold))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1.5)
+                        .background(LegiTheme.accentSoft(scheme))
+                        .foregroundColor(LegiTheme.accent(scheme))
+                        .clipShape(RoundedRectangle(cornerRadius: LegiTheme.badgeRadius, style: .continuous))
+                }
+
+                Button("Ouvrir la section →") {
+                    app.openSection(codeId: codeId, sectionId: section.id, inNewTab: AppState.isCommandClick)
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: app.fsz(11.5), weight: .semibold))
+                .foregroundColor(LegiTheme.accent(scheme))
+            }
+            .padding(.vertical, depth == 0 ? 7 : 5.5)
+            .padding(.trailing, 8)
+            .padding(.leading, highlightRow ? 4 : 0)
+            .background(highlightRow ? LegiTheme.accentSoft(scheme) : Color.clear)
+            .clipShape(RoundedRectangle(cornerRadius: 2, style: .continuous))
+            .contentShape(Rectangle())
+            .onTapGesture {
+                withAnimation(.easeInOut(duration: 0.16)) {
+                    vm.toggleSection(section, codeId: codeId, app: app)
+                }
+            }
+            .contextMenu {
+                Button("Ouvrir la section dans un nouvel onglet") {
+                    app.openSection(codeId: codeId, sectionId: section.id, inNewTab: true)
+                }
+            }
+
+            // Contenu déplié avec ligne verticale d'arborescence descendant sous le carré
+            if isExpanded {
+                VStack(alignment: .leading, spacing: 4) {
+                    // Puces d'articles enrichies (Proposition n°2) — tous les articles apparaissent, y compris épinglés et récents
+                    if !articles.isEmpty {
+                        FlowChipLayout(horizontalSpacing: 6, verticalSpacing: 6) {
+                            ForEach(articles) { art in
+                                let isBm = app.isBookmarked(art.id)
+                                let hasNote = app.hasNote(codeId: art.codeId, num: art.num)
+                                let preview = art.textePlain
+                                    .replacingOccurrences(of: "\n", with: " ")
+                                    .split(whereSeparator: { $0.isWhitespace })
+                                    .joined(separator: " ")
+                                    .prefix(160)
+
+                                HStack(spacing: 5) {
+                                    Text("Article \(art.num)")
+                                        .font(.system(size: app.fsz(12), weight: .semibold))
+                                        .foregroundColor(LegiTheme.accent(scheme))
+
+                                    if isBm {
+                                        Text("★")
+                                            .font(.system(size: app.fsz(11), weight: .bold))
+                                            .foregroundColor(.orange)
+                                    }
+
+                                    if hasNote {
+                                        Text("Note")
+                                            .font(.system(size: app.fsz(9.5), weight: .bold))
+                                            .padding(.horizontal, 4.5)
+                                            .padding(.vertical, 1)
+                                            .background(LegiTheme.accentSoft(scheme))
+                                            .foregroundColor(LegiTheme.accent(scheme))
+                                            .clipShape(RoundedRectangle(cornerRadius: 2, style: .continuous))
+                                    }
+
+                                    if art.etat != "VIGUEUR" && !art.etat.isEmpty {
+                                        Circle()
+                                            .fill(art.etat == "ABROGE" || art.etat == "PERIME" ? Color.red.opacity(0.75) : Color.orange.opacity(0.8))
+                                            .frame(width: 5.5, height: 5.5)
+                                    }
+                                }
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(LegiTheme.surface(scheme))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: LegiTheme.badgeRadius, style: .continuous)
+                                        .stroke(LegiTheme.border(scheme), lineWidth: 1)
+                                )
+                                .clipShape(RoundedRectangle(cornerRadius: LegiTheme.badgeRadius, style: .continuous))
+                                .contentShape(Rectangle())
+                                .help(preview.isEmpty ? "Ouvrir l'article \(art.num)" : "Article \(art.num) — \(preview)…")
+                                .onTapGesture {
+                                    app.openArticle(id: art.id, forceNewTab: AppState.isCommandClick)
+                                }
+                                .contextMenu {
+                                    Button("Ouvrir dans un nouvel onglet") {
+                                        app.openArticle(id: art.id, forceNewTab: true)
+                                    }
+                                    Button("Ouvrir côte à côte") {
+                                        app.openInSplitView(articleId: art.id)
+                                    }
+                                }
+                            }
+                        }
+                        .padding(.vertical, 6)
+                    }
+
+                    ForEach(children) { child in
+                        CodeAccordionNodeView(
+                            section: child,
+                            codeId: codeId,
+                            depth: depth + 1,
+                            vm: vm
+                        )
+                    }
+
+                    if articles.isEmpty && children.isEmpty {
+                        Text("Aucun article ni sous-section directement dans cette rubrique à cette date.")
+                            .font(.system(size: app.fsz(12)))
+                            .foregroundColor(.secondary)
+                            .padding(.vertical, 5)
+                    }
+                }
+                .padding(.leading, 18)
+                .padding(.top, 2)
+                .padding(.bottom, 4)
+                .overlay(alignment: .leading) {
+                    Rectangle()
+                        .fill(LegiTheme.border(scheme))
+                        .frame(width: 1)
+                        .padding(.leading, guideInset)
+                }
+            }
+        }
     }
 }
 
@@ -1709,6 +2125,29 @@ struct DatabaseSheetView: View {
                     .stroke(LegiTheme.border(scheme), lineWidth: 1)
             )
 
+            // Judilibre & Smart AI Card
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("API Judilibre (Cour de cassation) & Assistant IA")
+                        .font(.system(size: 13, weight: .bold))
+                    Text(integrationsSubtitle)
+                        .font(.system(size: 11.5))
+                        .foregroundColor(app.isJudilibreConfigured ? LegiTheme.vigueurFg(scheme) : .secondary)
+                }
+                Spacer()
+                Button("Configurer...") {
+                    dismiss()
+                    app.isIntegrationsSheetOpen = true
+                }
+                .buttonStyle(.bordered)
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .overlay(
+                RoundedRectangle(cornerRadius: LegiTheme.radius, style: .continuous)
+                    .stroke(LegiTheme.border(scheme), lineWidth: 1)
+            )
+
             // App Updates Card (GitHub Releases)
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -1747,6 +2186,14 @@ struct DatabaseSheetView: View {
         .padding(22)
         .frame(width: 620)
         .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var integrationsSubtitle: String {
+        var parts: [String] = []
+        parts.append(app.isJudilibreConfigured ? "Judilibre connectée" : "Judilibre non configurée")
+        if app.isSmartClipboardWatchEnabled { parts.append("Veille JS active") }
+        if app.isGeminiConfigured { parts.append("Gemini active") }
+        return parts.joined(separator: " · ")
     }
 
     private var updateCardSubtitle: String {
