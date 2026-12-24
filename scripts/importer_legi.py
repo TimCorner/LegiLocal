@@ -244,6 +244,8 @@ def create_indexes(conn):
         CREATE INDEX idx_articles_etat ON articles(code_id, etat);
         CREATE INDEX idx_sections_parent ON sections(code_id, parent_id, ordre);
         CREATE INDEX idx_liens_article ON liens(article_id);
+        CREATE INDEX IF NOT EXISTS idx_liens_cible ON liens(cible_id);
+        CREATE INDEX IF NOT EXISTS idx_liens_cible_cid_num ON liens(cible_cid, cible_num);
         CREATE INDEX idx_av_article ON article_versions(article_id);
         CREATE INDEX idx_av_version ON article_versions(version_id);
     """)

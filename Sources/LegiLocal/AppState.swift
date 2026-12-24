@@ -86,9 +86,20 @@ final class AppState: ObservableObject {
     @Published var searchQuery: String = ""
     @Published var searchCodeScope: String = "ALL"
     @Published var searchStatus: SearchStatusFilter = .all
+    @Published var searchInCurrentSectionOnly: Bool = false
     @Published var isSearchPopoverOpen: Bool = false
     @Published var isDatePopoverOpen: Bool = false
     @Published var isDbSheetOpen: Bool = false
+
+    var activeSectionScope: (id: String, title: String)? {
+        if case .section = route, let sec = currentSection?.section {
+            return (sec.id, sec.titre)
+        }
+        if case .article = route, let last = currentArticle?.breadcrumb.last {
+            return (last.id, last.titre)
+        }
+        return nil
+    }
 
     // Diff comparator
     @Published var isDiffOpen: Bool = false
@@ -623,19 +634,40 @@ final class AppState: ObservableObject {
         }
     }
 
-    func runSearch(skipTab: Bool = false, inNewTab: Bool = false) {
+    func openArticleReference(num: String, targetCodeId: String?, fallbackCodeId: String, forceNewTab: Bool = false) {
+        let resolvedCode = targetCodeId ?? fallbackCodeId
+        if let target = targetCodeId,
+           !availableCodes.isEmpty,
+           !availableCodes.contains(where: { $0.id == target }) {
+            let label = ArticleFiliation.codeTitle(for: target)
+            showToast("Le \(label) n'est pas encore importé dans votre base locale.")
+            return
+        }
+        openArticleByNum(codeId: resolvedCode, num: num, forceNewTab: forceNewTab)
+    }
+
+    func runSearch(skipTab: Bool = false, inNewTab: Bool = false, overrideIgnoreSection: Bool = false) {
         let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return }
         isSearchPopoverOpen = false
 
-        let results = db.search(query: q, codeId: searchCodeScope, status: searchStatus, date: selectedIsoDate)
+        let scope = (!overrideIgnoreSection && searchInCurrentSectionOnly) ? activeSectionScope : nil
+        let effectiveCodeScope = scope != nil ? activeCodeId : searchCodeScope
+        let results = db.search(
+            query: q,
+            codeId: effectiveCodeScope,
+            status: searchStatus,
+            date: selectedIsoDate,
+            sectionId: scope?.id,
+            sectionTitle: scope?.title
+        )
         currentSearch = results
         currentArticle = nil
         let targetRoute = RouteView.search(query: q)
         route = targetRoute
 
         if !skipTab {
-            updateOrCreateTab(key: "search:\(q):\(searchCodeScope):\(searchStatus.rawValue)", title: "🔍 \(q.prefix(18))", route: targetRoute, inNewTab: inNewTab)
+            updateOrCreateTab(key: "search:\(q):\(effectiveCodeScope):\(searchStatus.rawValue):\(scope?.id ?? "")", title: "🔍 \(q.prefix(18))", route: targetRoute, inNewTab: inNewTab)
         }
     }
 

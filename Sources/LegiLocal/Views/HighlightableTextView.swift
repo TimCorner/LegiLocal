@@ -3,6 +3,7 @@ import AppKit
 
 private extension NSAttributedString.Key {
     static let legiArticleRef = NSAttributedString.Key("LegiLocalArticleRef")
+    static let legiArticleRefCodeId = NSAttributedString.Key("LegiLocalArticleRefCodeId")
 }
 
 final class HighlightableNSTextView: NSTextView {
@@ -11,7 +12,7 @@ final class HighlightableNSTextView: NSTextView {
     var onApplyColor: ((NSRange, HighlightColor) -> Void)?
     var onEraseRange: ((NSRange) -> Void)?
     var onEraseAtIndex: ((Int) -> Void)?
-    var onOpenArticleRef: ((String, Bool) -> Void)?
+    var onOpenArticleRef: ((String, String?, Bool) -> Void)?
 
     private var contextClickCharIndex: Int?
 
@@ -36,8 +37,9 @@ final class HighlightableNSTextView: NSTextView {
                 let idx = characterIndexForInsertion(at: pt)
                 if idx < storage.length,
                    let refNum = storage.attribute(.legiArticleRef, at: idx, effectiveRange: nil) as? String {
+                    let targetCodeId = storage.attribute(.legiArticleRefCodeId, at: idx, effectiveRange: nil) as? String
                     let isCmd = event.modifierFlags.contains(.command)
-                    onOpenArticleRef?(refNum, isCmd)
+                    onOpenArticleRef?(refNum, targetCodeId, isCmd)
                 }
             }
         case .color(let c):
@@ -138,10 +140,10 @@ struct HighlightableTextView: NSViewRepresentable {
     let onEraseRange: (NSRange) -> Void
     let onEraseAtIndex: (Int) -> Void
     let onSelectionChanged: (NSRange) -> Void
-    var onOpenArticleRef: ((String, Bool) -> Void)? = nil
+    var onOpenArticleRef: ((String, String?, Bool) -> Void)? = nil
 
     private static let articleRefRegex = try? NSRegularExpression(
-        pattern: #"\barticles?\s+([LRDA]\.?\s*\d[\d\-]*(?:\s+(?:bis|ter|quater|quinquies|sexies|septies|octies))?|\d[\d\-]*(?:\s+(?:bis|ter|quater|quinquies|sexies|septies|octies))?)"#,
+        pattern: #"\barticles?\s+([LRDA]\.?\s*\d[\d\-]*(?:\s+(?:bis|ter|quater|quinquies|sexies|septies|octies))?|\d[\d\-]*(?:\s+(?:bis|ter|quater|quinquies|sexies|septies|octies))?)(?:\s+du\s+(code\s+(?:civil|p[eé]nal|de\s+proc[eé]dure\s+civile|de\s+proc[eé]dure\s+p[eé]nale|de\s+commerce|du\s+travail|de\s+la\s+consommation|de\s+justice\s+administrative)))?"#,
         options: [.caseInsensitive]
     )
 
@@ -290,23 +292,37 @@ struct HighlightableTextView: NSViewRepresentable {
         let attrStr = NSMutableAttributedString(string: text, attributes: attrs)
         let totalLen = attrStr.length
 
-        // Renvois internes cliquables (ex. "article 1128", "article 1240")
+        // Renvois internes & inter-codes cliquables (ex. "article 1128", "article 1240 du code civil")
         if onOpenArticleRef != nil, let regex = Self.articleRefRegex {
+            let nsText = text as NSString
             let linkColor = isDark
                 ? NSColor(calibratedRed: 0.56, green: 0.58, blue: 0.98, alpha: 1.0)
                 : NSColor(calibratedRed: 0.0, green: 0.0, blue: 0.569, alpha: 1.0)
             let matches = regex.matches(in: text, range: NSRange(location: 0, length: totalLen))
             for m in matches {
-                let refNum = (text as NSString).substring(with: m.range(at: 1))
+                let refNum = nsText.substring(with: m.range(at: 1))
                     .trimmingCharacters(in: .whitespacesAndNewlines)
-                attrStr.addAttributes([
+                var targetCodeId: String? = nil
+                var codeLabel = ""
+                if m.numberOfRanges > 2 && m.range(at: 2).location != NSNotFound {
+                    let phrase = nsText.substring(with: m.range(at: 2))
+                    if let cid = ArticleFiliation.detectCodeId(fromPhrase: phrase) {
+                        targetCodeId = cid
+                        codeLabel = " (\(ArticleFiliation.codeCourt(for: cid)))"
+                    }
+                }
+                var attrs: [NSAttributedString.Key: Any] = [
                     .legiArticleRef: refNum,
                     .foregroundColor: linkColor,
                     .underlineStyle: NSUnderlineStyle.single.rawValue,
                     .underlineColor: linkColor.withAlphaComponent(0.35),
                     .cursor: NSCursor.pointingHand,
-                    .toolTip: "Cliquer pour ouvrir l'article \(refNum) (⌘-clic : nouvel onglet)"
-                ], range: m.range)
+                    .toolTip: "Cliquer pour ouvrir l'article \(refNum)\(codeLabel) (⌘-clic : nouvel onglet)"
+                ]
+                if let cid = targetCodeId {
+                    attrs[.legiArticleRefCodeId] = cid
+                }
+                attrStr.addAttributes(attrs, range: m.range)
             }
         }
 

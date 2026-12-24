@@ -219,6 +219,177 @@ enum DallozParser {
         }
         return buckets
     }
+
+    // MARK: - Anachronism Detector (Decision Date vs Article Version Window)
+
+    struct ExtractedDecisionDate: Equatable {
+        let isoDate: String
+        let year: Int
+        let isExactDay: Bool
+        let displayFr: String
+    }
+
+    enum JurisprudenceChronologyStatus: Equatable {
+        case contemporary(date: ExtractedDecisionDate)
+        case anteriorToVersion(date: ExtractedDecisionDate, articleDateDebut: String)
+        case posteriorToVersion(date: ExtractedDecisionDate, articleDateFin: String)
+        case articleAbrogatedAfter(date: ExtractedDecisionDate, articleDateFin: String)
+    }
+
+    private static let frenchMonthNumbers: [String: Int] = [
+        "janv": 1, "janvier": 1,
+        "fev": 2, "fevr": 2, "fevrier": 2,
+        "mars": 3, "mar": 3,
+        "avr": 4, "avril": 4,
+        "mai": 5,
+        "juin": 6,
+        "juil": 7, "juill": 7, "juillet": 7,
+        "aout": 8, "aou": 8,
+        "sept": 9, "septembre": 9,
+        "oct": 10, "octobre": 10,
+        "nov": 11, "novembre": 11,
+        "dec": 12, "decembre": 12
+    ]
+
+    private static let frenchTextDateRegex = try? NSRegularExpression(
+        pattern: #"\b(\d{1,2})(?:er|e|ème)?\s+([a-zA-ZéèêëàâîïôûùçÉÈÊËÀÂÎÏÔÛÙÇ]{3,10})\.?\s+((?:18|19|20)\d{2})\b"#,
+        options: [.caseInsensitive]
+    )
+
+    private static let numericFrDateRegex = try? NSRegularExpression(
+        pattern: #"\b(\d{1,2})[/\.](\d{1,2})[/\.]((?:18|19|20)\d{2})\b"#,
+        options: []
+    )
+
+    private static let isoDateRegex = try? NSRegularExpression(
+        pattern: #"\b((?:18|19|20)\d{2})-(\d{2})-(\d{2})\b"#,
+        options: []
+    )
+
+    private static let standaloneYearRegex = try? NSRegularExpression(
+        pattern: #"(?<![\d\-/])((?:18|19|20)\d{2})(?![\d\-/])"#,
+        options: []
+    )
+
+    static func extractDecisionDate(from ref: String) -> ExtractedDecisionDate? {
+        let trimmed = ref.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let ns = trimmed as NSString
+        let fullRange = NSRange(location: 0, length: ns.length)
+
+        // 1. Date française textuelle (ex. "14 mai 2012", "1er févr. 2021")
+        if let regex = frenchTextDateRegex,
+           let m = regex.firstMatch(in: trimmed, range: fullRange),
+           let day = Int(ns.substring(with: m.range(at: 1))),
+           let year = Int(ns.substring(with: m.range(at: 3))),
+           day >= 1, day <= 31, year >= 1800, year <= 2099 {
+            let monthRaw = ns.substring(with: m.range(at: 2))
+                .folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "fr_FR"))
+                .lowercased()
+                .trimmingCharacters(in: CharacterSet(charactersIn: "."))
+            if let month = frenchMonthNumbers[monthRaw] {
+                let iso = String(format: "%04d-%02d-%02d", year, month, day)
+                return ExtractedDecisionDate(
+                    isoDate: iso,
+                    year: year,
+                    isExactDay: true,
+                    displayFr: LegiFormatters.formatDateFr(iso)
+                )
+            }
+        }
+
+        // 2. Date numérique JJ/MM/AAAA
+        if let regex = numericFrDateRegex,
+           let m = regex.firstMatch(in: trimmed, range: fullRange),
+           let day = Int(ns.substring(with: m.range(at: 1))),
+           let month = Int(ns.substring(with: m.range(at: 2))),
+           let year = Int(ns.substring(with: m.range(at: 3))),
+           day >= 1, day <= 31, month >= 1, month <= 12, year >= 1800, year <= 2099 {
+            let iso = String(format: "%04d-%02d-%02d", year, month, day)
+            return ExtractedDecisionDate(
+                isoDate: iso,
+                year: year,
+                isExactDay: true,
+                displayFr: LegiFormatters.formatDateFr(iso)
+            )
+        }
+
+        // 3. Date ISO AAAA-MM-JJ
+        if let regex = isoDateRegex,
+           let m = regex.firstMatch(in: trimmed, range: fullRange),
+           let year = Int(ns.substring(with: m.range(at: 1))),
+           let month = Int(ns.substring(with: m.range(at: 2))),
+           let day = Int(ns.substring(with: m.range(at: 3))),
+           day >= 1, day <= 31, month >= 1, month <= 12, year >= 1800, year <= 2099 {
+            let iso = String(format: "%04d-%02d-%02d", year, month, day)
+            return ExtractedDecisionDate(
+                isoDate: iso,
+                year: year,
+                isExactDay: true,
+                displayFr: LegiFormatters.formatDateFr(iso)
+            )
+        }
+
+        // 4. Année isolée (en évitant les numéros de pourvoi / code / page)
+        if let regex = standaloneYearRegex {
+            let matches = regex.matches(in: trimmed, range: fullRange)
+            for m in matches {
+                if let year = Int(ns.substring(with: m.range(at: 1))), year >= 1800, year <= 2099 {
+                    // Évite "n° 2016" ou "Dalloz 2026" uniquement si c'est clairement un numéro de texte/loi
+                    let beforeStart = max(0, m.range.location - 4)
+                    let before = ns.substring(with: NSRange(location: beforeStart, length: m.range.location - beforeStart)).lowercased()
+                    if before.contains("n°") || before.contains("no ") || before.contains("p.") {
+                        continue
+                    }
+                    let iso = String(format: "%04d-06-30", year)
+                    return ExtractedDecisionDate(
+                        isoDate: iso,
+                        year: year,
+                        isExactDay: false,
+                        displayFr: "\(year)"
+                    )
+                }
+            }
+        }
+
+        return nil
+    }
+
+    static func evaluateChronology(ref: String, article: ArticleItem) -> JurisprudenceChronologyStatus? {
+        guard let d = extractDecisionDate(from: ref) else { return nil }
+        let deb = article.dateDebut
+        let fin = article.dateFin
+        let hasFin = !fin.isEmpty && fin != "2999-01-01"
+
+        if !deb.isEmpty {
+            if d.isExactDay {
+                if d.isoDate < deb {
+                    return .anteriorToVersion(date: d, articleDateDebut: deb)
+                }
+            } else if let artStartYear = Int(deb.prefix(4)), d.year < artStartYear {
+                return .anteriorToVersion(date: d, articleDateDebut: deb)
+            }
+        }
+
+        if hasFin {
+            let isPosterior: Bool
+            if d.isExactDay {
+                isPosterior = d.isoDate >= fin
+            } else if let artEndYear = Int(fin.prefix(4)) {
+                isPosterior = d.year > artEndYear
+            } else {
+                isPosterior = false
+            }
+
+            if isPosterior {
+                return .posteriorToVersion(date: d, articleDateFin: fin)
+            } else if article.etat == "ABROGE" || article.etat == "PERIME" || article.etat == "MODIFIE" {
+                return .articleAbrogatedAfter(date: d, articleDateFin: fin)
+            }
+        }
+
+        return .contemporary(date: d)
+    }
 }
 
 enum ExternalLegalLinks {

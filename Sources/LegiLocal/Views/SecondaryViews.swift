@@ -1050,9 +1050,28 @@ struct SearchResultsView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Résultats pour « \(results.query) »")
                         .font(.system(size: app.fsz(24), weight: .heavy))
-                    Text("\(total) résultat(s) hors ligne")
-                        .font(.system(size: app.fsz(13)))
-                        .foregroundColor(.secondary)
+                    HStack(spacing: 8) {
+                        Text("\(total) résultat(s) hors ligne")
+                            .font(.system(size: app.fsz(13)))
+                            .foregroundColor(.secondary)
+                        if let scopeTitle = results.sectionScopeTitle {
+                            Text("Dans : \(scopeTitle)")
+                                .font(.system(size: app.fsz(11), weight: .semibold))
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background(LegiTheme.accentSoft(scheme))
+                                .foregroundColor(LegiTheme.accent(scheme))
+                                .clipShape(RoundedRectangle(cornerRadius: LegiTheme.badgeRadius, style: .continuous))
+                                .lineLimit(1)
+                            Button("Élargir à tout le code") {
+                                app.searchInCurrentSectionOnly = false
+                                app.runSearch(overrideIgnoreSection: true)
+                            }
+                            .buttonStyle(.plain)
+                            .font(.system(size: app.fsz(11.5), weight: .semibold))
+                            .foregroundColor(LegiTheme.accent(scheme))
+                        }
+                    }
                 }
 
                 if !results.exactMatches.isEmpty {
@@ -1110,7 +1129,7 @@ struct SearchResultsView: View {
             Text(LegiFormatters.formatValidity(etat: hit.etat, debut: hit.dateDebut, fin: hit.dateFin))
                 .font(.system(size: 12))
                 .foregroundColor(.secondary)
-            Text(highlightedSnippet(hit.textePlain, tokens: results.tokens))
+            Text(highlightedSnippet(hit.snippet.isEmpty ? hit.textePlain : hit.snippet, tokens: results.tokens))
                 .font(.system(size: 13.5))
                 .lineLimit(3)
                 .foregroundColor(.primary.opacity(0.85))
@@ -1902,11 +1921,11 @@ struct SplitArticlePaneView: View {
                             onSelectionChanged: { sel in
                                 vm.currentSelection = sel
                             },
-                            onOpenArticleRef: { refNum, forceNewTab in
+                            onOpenArticleRef: { refNum, targetCodeId, forceNewTab in
                                 if forceNewTab {
-                                    app.openArticleByNum(codeId: detail.article.codeId, num: refNum, forceNewTab: true)
+                                    app.openArticleReference(num: refNum, targetCodeId: targetCodeId, fallbackCodeId: detail.article.codeId, forceNewTab: true)
                                 } else {
-                                    app.openInSplitView(codeId: detail.article.codeId, num: refNum)
+                                    app.openInSplitView(codeId: targetCodeId ?? detail.article.codeId, num: refNum)
                                 }
                             }
                         )

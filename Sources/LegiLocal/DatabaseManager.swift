@@ -23,6 +23,9 @@ final class DatabaseManager {
     func open(path: String) -> Bool {
         close()
         guard FileManager.default.fileExists(atPath: path) else { return false }
+        if FileManager.default.isWritableFile(atPath: path) {
+            ensureBacklinkIndexesIfNeeded(path: path)
+        }
         var handle: OpaquePointer?
         if sqlite3_open_v2(path, &handle, SQLITE_OPEN_READONLY, nil) == SQLITE_OK {
             self.db = handle
@@ -32,6 +35,36 @@ final class DatabaseManager {
         }
         if let handle = handle { sqlite3_close(handle) }
         return false
+    }
+
+    private func ensureBacklinkIndexesIfNeeded(path: String) {
+        var rw: OpaquePointer?
+        guard sqlite3_open_v2(path, &rw, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK, let rwDb = rw else {
+            if let rw = rw { sqlite3_close(rw) }
+            return
+        }
+        defer { sqlite3_close(rwDb) }
+
+        var checkStmt: OpaquePointer?
+        var hasCibleIdx = false
+        var hasCidNumIdx = false
+        if sqlite3_prepare_v2(rwDb, "SELECT name FROM sqlite_master WHERE type = 'index' AND name IN ('idx_liens_cible', 'idx_liens_cible_cid_num')", -1, &checkStmt, nil) == SQLITE_OK {
+            while sqlite3_step(checkStmt) == SQLITE_ROW {
+                if let cStr = sqlite3_column_text(checkStmt, 0) {
+                    let name = String(cString: cStr)
+                    if name == "idx_liens_cible" { hasCibleIdx = true }
+                    if name == "idx_liens_cible_cid_num" { hasCidNumIdx = true }
+                }
+            }
+        }
+        sqlite3_finalize(checkStmt)
+
+        if !hasCibleIdx {
+            sqlite3_exec(rwDb, "CREATE INDEX IF NOT EXISTS idx_liens_cible ON liens(cible_id)", nil, nil, nil)
+        }
+        if !hasCidNumIdx {
+            sqlite3_exec(rwDb, "CREATE INDEX IF NOT EXISTS idx_liens_cible_cid_num ON liens(cible_cid, cible_num)", nil, nil, nil)
+        }
     }
 
     private func checkFts5Available() -> Bool {
@@ -496,11 +529,37 @@ final class DatabaseManager {
         }
         sqlite3_finalize(stmt)
 
+        // Phase 1b : Si la requête correspond à un ancien numéro (ex. 1382, 1134), proposer aussi le successeur en vigueur
+        let filiationCode = restrictToCodeId ?? preferredCodeId
+        let filiationSuccs = ArticleFiliation.staticMatches(codeId: filiationCode, numNorm: norm)
+            .filter { $0.direction == .successor }
+        if !filiationSuccs.isEmpty && results.count < limit {
+            let succSql = """
+            SELECT a.id, a.code_id, c.titre, c.titre_court, a.num, COALESCE(a.etat, ''), COALESCE(a.texte_plain, '')
+            FROM articles a
+            JOIN codes c ON c.id = a.code_id
+            WHERE a.code_id = ? AND a.num_norm = ?
+            ORDER BY CASE WHEN a.etat = 'VIGUEUR' THEN 0 ELSE 1 END, a.date_debut DESC
+            LIMIT 1
+            """
+            for succ in filiationSuccs where results.count < limit {
+                if sqlite3_prepare_v2(db, succSql, -1, &stmt, nil) == SQLITE_OK {
+                    bindText(stmt, 1, filiationCode)
+                    bindText(stmt, 2, Self.normalizeNum(succ.targetNum))
+                    while sqlite3_step(stmt) == SQLITE_ROW && results.count < limit {
+                        appendRow(stmt)
+                    }
+                }
+                sqlite3_finalize(stmt)
+            }
+        }
+
         // Phase 2 : Compléter par recherche mots-clés (FTS5 ou LIKE) si ≥ 3 caractères
         let searchNorm = Self.normalizeSearch(trimmed)
         let tokens = searchNorm.split(separator: " ").map(String.init).filter { $0.count >= 2 }
         if results.count < limit && searchNorm.count >= 3 && !tokens.isEmpty {
-            if hasFts5, let ftsExpr = buildFtsQuery(raw: trimmed, tokens: tokens) {
+            if hasFts5, let ftsBuilt = buildFtsQuery(raw: trimmed, tokens: tokens) {
+                let ftsExpr = ftsBuilt.query
                 let ftsSql = """
                 SELECT a.id, a.code_id, c.titre, c.titre_court, a.num, COALESCE(a.etat, ''), COALESCE(a.texte_plain, '')
                 FROM articles_fts
@@ -630,22 +689,68 @@ final class DatabaseManager {
             )
         }
 
-        // 3. Liens
+        // 3. Liens résolus (inter-codes inclus)
         var liens: [ArticleLien] = []
-        let liensSql = "SELECT id, COALESCE(type_lien, ''), COALESCE(libelle, ''), COALESCE(cible_id, ''), COALESCE(date_signa, '') FROM liens WHERE article_id = ? ORDER BY type_lien, date_signa DESC"
+        let liensSql = """
+        SELECT l.id,
+               COALESCE(l.type_lien, ''),
+               COALESCE(l.libelle, ''),
+               COALESCE(l.cible_id, ''),
+               COALESCE(l.date_signa, ''),
+               COALESCE(l.sens, ''),
+               COALESCE(l.cible_cid, ''),
+               COALESCE(l.cible_num, ''),
+               COALESCE(ta.id, ''),
+               COALESCE(ta.code_id, ''),
+               COALESCE(tc.titre_court, '')
+        FROM liens l
+        LEFT JOIN articles ta ON ta.id = l.cible_id
+        LEFT JOIN codes tc ON tc.id = COALESCE(ta.code_id, l.cible_cid)
+        WHERE l.article_id = ?
+        ORDER BY l.type_lien, l.date_signa DESC
+        """
         if sqlite3_prepare_v2(db, liensSql, -1, &stmt, nil) == SQLITE_OK {
             bindText(stmt, 1, article.id)
             while sqlite3_step(stmt) == SQLITE_ROW {
+                let rawTargetArtId = colText(stmt, 8)
+                let rawTargetCodeId = colText(stmt, 9)
+                let rawTargetCodeCourt = colText(stmt, 10)
+                let cibleCid = colText(stmt, 6)
+                let cibleNum = colText(stmt, 7)
+
+                let resolvedArtId: String? = rawTargetArtId.isEmpty ? nil : rawTargetArtId
+                let resolvedCodeId: String?
+                if !rawTargetCodeId.isEmpty {
+                    resolvedCodeId = rawTargetCodeId
+                } else if !rawTargetCodeCourt.isEmpty && !cibleCid.isEmpty && !cibleNum.isEmpty {
+                    resolvedCodeId = cibleCid
+                } else {
+                    resolvedCodeId = nil
+                }
+                let resolvedCodeCourt: String? = rawTargetCodeCourt.isEmpty ? nil : rawTargetCodeCourt
+
                 liens.append(ArticleLien(
                     id: colInt(stmt, 0),
                     typeLien: colText(stmt, 1),
                     libelle: colText(stmt, 2),
                     cibleId: colText(stmt, 3),
-                    dateSigna: colText(stmt, 4)
+                    dateSigna: colText(stmt, 4),
+                    sens: colText(stmt, 5),
+                    cibleCid: cibleCid,
+                    cibleNum: cibleNum,
+                    resolvedArticleId: resolvedArtId,
+                    resolvedCodeId: resolvedCodeId,
+                    resolvedCodeCourt: resolvedCodeCourt
                 ))
             }
         }
         sqlite3_finalize(stmt)
+
+        // 3b. Rétroliens (« Cité par… »)
+        let backlinks = fetchBacklinks(for: article, date: date)
+
+        // 3c. Filiations / concordances d'anciens numéros
+        let filiations = fetchFiliations(for: article, liens: liens, date: date)
 
         // 4. Breadcrumb
         var breadcrumb: [BreadcrumbNode] = []
@@ -674,8 +779,144 @@ final class DatabaseManager {
             versions: versions,
             liens: liens,
             prevArticle: prevArt,
-            nextArticle: nextArt
+            nextArticle: nextArt,
+            backlinks: backlinks,
+            filiations: filiations
         )
+    }
+
+    private func fetchBacklinks(for article: ArticleItem, date: String, limit: Int = 60) -> [ArticleBacklink] {
+        let sql = """
+        SELECT a.id, a.code_id, c.titre_court, a.num, a.num_norm, COALESCE(a.etat, ''),
+               COALESCE(a.date_debut, ''), COALESCE(a.date_fin, ''), COALESCE(l.type_lien, '')
+        FROM liens l
+        JOIN articles a ON a.id = l.article_id
+        JOIN codes c ON c.id = a.code_id
+        WHERE (l.cible_id = ? OR (l.cible_cid = ? AND l.cible_num = ?))
+          AND a.id != ?
+          AND NOT (a.code_id = ? AND a.num_norm = ?)
+        ORDER BY CASE WHEN a.etat = 'VIGUEUR' THEN 0 ELSE 1 END,
+                 a.code_id, a.num_sort ASC, a.date_debut DESC
+        LIMIT 200
+        """
+        var stmt: OpaquePointer?
+        var candidates: [ArticleBacklink] = []
+        var seenKeys = Set<String>()
+
+        if sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK {
+            bindText(stmt, 1, article.id)
+            bindText(stmt, 2, article.codeId)
+            bindText(stmt, 3, article.num)
+            bindText(stmt, 4, article.id)
+            bindText(stmt, 5, article.codeId)
+            bindText(stmt, 6, article.numNorm)
+
+            while sqlite3_step(stmt) == SQLITE_ROW && candidates.count < limit {
+                let id = colText(stmt, 0)
+                let codeId = colText(stmt, 1)
+                let codeCourt = colText(stmt, 2)
+                let num = colText(stmt, 3)
+                let numNorm = colText(stmt, 4)
+                let etat = colText(stmt, 5)
+                let typeLien = colText(stmt, 8)
+                let key = "\(codeId):\(numNorm)"
+                guard !seenKeys.contains(key) else { continue }
+                seenKeys.insert(key)
+                candidates.append(ArticleBacklink(
+                    id: id,
+                    codeId: codeId,
+                    codeCourt: codeCourt,
+                    num: num,
+                    etat: etat,
+                    typeLien: typeLien
+                ))
+            }
+        }
+        sqlite3_finalize(stmt)
+        _ = date
+        return candidates
+    }
+
+    private func fetchFiliations(for article: ArticleItem, liens: [ArticleLien], date: String) -> [ArticleFiliationItem] {
+        var items: [ArticleFiliationItem] = []
+        var seen = Set<String>()
+
+        func resolveLocalArticle(codeId: String, num: String) -> (id: String, num: String)? {
+            let norm = Self.normalizeNum(num)
+            let sql = """
+            SELECT id, num FROM articles
+            WHERE code_id = ? AND num_norm = ?
+            ORDER BY CASE WHEN etat = 'VIGUEUR' THEN 0 ELSE 1 END, date_debut DESC
+            LIMIT 1
+            """
+            var stmt: OpaquePointer?
+            defer { sqlite3_finalize(stmt) }
+            if sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK {
+                bindText(stmt, 1, codeId)
+                bindText(stmt, 2, norm)
+                if sqlite3_step(stmt) == SQLITE_ROW {
+                    return (colText(stmt, 0), colText(stmt, 1))
+                }
+            }
+            return nil
+        }
+
+        // 1. Table curatée (réforme obligations 2016)
+        let codeCourtFallback = ArticleFiliation.codeCourt(for: article.codeId)
+        for m in ArticleFiliation.staticMatches(codeId: article.codeId, numNorm: article.numNorm) {
+            let key = "\(article.codeId):\(Self.normalizeNum(m.targetNum))"
+            guard !seen.contains(key) else { continue }
+            seen.insert(key)
+            let resolved = resolveLocalArticle(codeId: article.codeId, num: m.targetNum)
+            items.append(ArticleFiliationItem(
+                id: "static:\(key)",
+                direction: m.direction,
+                targetCodeId: article.codeId,
+                targetCodeCourt: codeCourtFallback,
+                targetNum: resolved?.num ?? m.targetNum,
+                targetArticleId: resolved?.id,
+                note: m.note
+            ))
+        }
+
+        // 2. Liens DILA de filiation / concordance (CONCORDE, TRANSFERT, DEPLACE, CODIFICATION)
+        let filiationTypes = Set(["CONCORDE", "TRANSFERT", "DEPLACE", "CODIFICATION", "CONCORDANCE"])
+        for lien in liens where filiationTypes.contains(lien.typeLien.uppercased()) {
+            guard let targetCodeId = lien.resolvedCodeId, !targetCodeId.isEmpty else { continue }
+            let targetNum = !lien.cibleNum.isEmpty ? lien.cibleNum : ""
+            let targetArtId = lien.resolvedArticleId
+            guard targetArtId != nil || !targetNum.isEmpty else { continue }
+            let key = "\(targetCodeId):\(Self.normalizeNum(targetNum.isEmpty ? lien.cibleId : targetNum))"
+            guard !seen.contains(key) else { continue }
+            if targetCodeId == article.codeId && Self.normalizeNum(targetNum) == article.numNorm {
+                continue
+            }
+            seen.insert(key)
+
+            let direction: ArticleFiliationItem.Direction
+            let upperSens = lien.sens.uppercased()
+            if upperSens == "SOURCE" {
+                direction = .predecessor
+            } else if upperSens == "CIBLE" {
+                direction = .successor
+            } else {
+                direction = .concordance
+            }
+
+            let court = lien.resolvedCodeCourt ?? ArticleFiliation.codeCourt(for: targetCodeId)
+            items.append(ArticleFiliationItem(
+                id: "lien:\(lien.id)",
+                direction: direction,
+                targetCodeId: targetCodeId,
+                targetCodeCourt: court,
+                targetNum: targetNum.isEmpty ? lien.libelle : targetNum,
+                targetArticleId: targetArtId,
+                note: lien.libelle
+            ))
+        }
+
+        _ = date
+        return items
     }
 
     private func fetchPrimaryModifier(articleId: String) -> String {
@@ -740,15 +981,24 @@ final class DatabaseManager {
 
     // MARK: - Search
 
-    func search(query: String, codeId: String, status: SearchStatusFilter, date: String, limit: Int = 60) -> SearchResultSet {
+    func search(
+        query: String,
+        codeId: String,
+        status: SearchStatusFilter,
+        date: String,
+        sectionId: String? = nil,
+        sectionTitle: String? = nil,
+        limit: Int = 60
+    ) -> SearchResultSet {
         let qRaw = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !qRaw.isEmpty else {
-            return SearchResultSet(query: qRaw, exactMatches: [], textMatches: [], tokens: [])
+            return SearchResultSet(query: qRaw, exactMatches: [], textMatches: [], tokens: [], sectionScopeTitle: sectionTitle)
         }
 
         let numNorm = Self.normalizeNum(qRaw)
-        let searchNorm = Self.normalizeSearch(qRaw)
-        let tokens = searchNorm.split(separator: " ").map(String.init).filter { !$0.isEmpty }
+        let ftsBuilt = buildFtsQuery(raw: qRaw, tokens: Self.normalizeSearch(qRaw).split(separator: " ").map(String.init).filter { !$0.isEmpty })
+        let positiveTokens = ftsBuilt?.positiveTokens ?? Self.normalizeSearch(qRaw).split(separator: " ").map(String.init).filter { !$0.isEmpty }
+        let searchTokens = positiveTokens
 
         var conds: [String] = []
         var baseParams: [String] = []
@@ -756,6 +1006,11 @@ final class DatabaseManager {
         if codeId != "ALL" {
             conds.append("a.code_id = ?")
             baseParams.append(codeId)
+        }
+        if let secId = sectionId, !secId.isEmpty {
+            conds.append("(a.section_id = ? OR a.chemin_json LIKE ?)")
+            baseParams.append(secId)
+            baseParams.append("%\"id\":\"\(secId)\"%")
         }
         switch status {
         case .vigueurDate:
@@ -793,44 +1048,55 @@ final class DatabaseManager {
             bindText(stmt, bindIdx, "\(numNorm)-%"); bindIdx += 1
             bindText(stmt, bindIdx, numNorm)
             while sqlite3_step(stmt) == SQLITE_ROW {
-                exactMatches.append(parseSearchRow(stmt))
+                exactMatches.append(parseSearchRow(stmt, tokens: searchTokens))
             }
         }
         sqlite3_finalize(stmt)
 
-        // 2. Full-text search (FTS5 with phrase support when available, LIKE fallback otherwise)
+        // 2. Full-text search (FTS5 with advanced operators OR / -exclusion / "phrase" / NEAR/n, LIKE fallback)
         var textMatches: [SearchHit] = []
-        if !tokens.isEmpty {
-            if hasFts5, let ftsExpr = buildFtsQuery(raw: qRaw, tokens: tokens) {
-                var allConds = conds
-                allConds.append("articles_fts MATCH ?")
-                let ftsSql = """
-                SELECT a.id, a.code_id, c.titre, c.titre_court, a.num, COALESCE(a.etat, ''),
-                       COALESCE(a.date_debut, ''), COALESCE(a.date_fin, ''), COALESCE(a.texte_plain, '')
-                FROM articles_fts
-                JOIN articles a ON a.id = articles_fts.id
-                JOIN codes c ON c.id = a.code_id
-                WHERE \(allConds.joined(separator: " AND "))
-                ORDER BY CASE WHEN a.etat = 'VIGUEUR' THEN 0 ELSE 1 END,
-                         bm25(articles_fts),
-                         a.date_debut DESC
-                LIMIT ?
-                """
-                if sqlite3_prepare_v2(db, ftsSql, -1, &stmt, nil) == SQLITE_OK {
-                    var bindIdx: Int32 = 1
-                    for p in baseParams { bindText(stmt, bindIdx, p); bindIdx += 1 }
-                    bindText(stmt, bindIdx, ftsExpr); bindIdx += 1
-                    sqlite3_bind_int(stmt, bindIdx, Int32(limit))
-                    while sqlite3_step(stmt) == SQLITE_ROW {
-                        textMatches.append(parseSearchRow(stmt))
+        if !searchTokens.isEmpty {
+            if hasFts5, let ftsExpr = ftsBuilt?.query {
+                func runFts(expr: String) -> [SearchHit] {
+                    var rows: [SearchHit] = []
+                    var allConds = conds
+                    allConds.append("articles_fts MATCH ?")
+                    let ftsSql = """
+                    SELECT a.id, a.code_id, c.titre, c.titre_court, a.num, COALESCE(a.etat, ''),
+                           COALESCE(a.date_debut, ''), COALESCE(a.date_fin, ''), COALESCE(a.texte_plain, '')
+                    FROM articles_fts
+                    JOIN articles a ON a.id = articles_fts.id
+                    JOIN codes c ON c.id = a.code_id
+                    WHERE \(allConds.joined(separator: " AND "))
+                    ORDER BY CASE WHEN a.etat = 'VIGUEUR' THEN 0 ELSE 1 END,
+                             bm25(articles_fts),
+                             a.date_debut DESC
+                    LIMIT ?
+                    """
+                    var localStmt: OpaquePointer?
+                    if sqlite3_prepare_v2(db, ftsSql, -1, &localStmt, nil) == SQLITE_OK {
+                        var bindIdx: Int32 = 1
+                        for p in baseParams { bindText(localStmt, bindIdx, p); bindIdx += 1 }
+                        bindText(localStmt, bindIdx, expr); bindIdx += 1
+                        sqlite3_bind_int(localStmt, bindIdx, Int32(limit))
+                        while sqlite3_step(localStmt) == SQLITE_ROW {
+                            rows.append(parseSearchRow(localStmt, tokens: searchTokens))
+                        }
                     }
+                    sqlite3_finalize(localStmt)
+                    return rows
                 }
-                sqlite3_finalize(stmt)
+
+                textMatches = runFts(expr: ftsExpr)
+                if textMatches.isEmpty && ftsExpr.contains("NEAR(") {
+                    let simpleAnd = searchTokens.map { "\"\($0)\"*" }.joined(separator: " AND ")
+                    textMatches = runFts(expr: simpleAnd)
+                }
             }
 
             if textMatches.isEmpty {
                 var allConds = conds
-                for _ in tokens { allConds.append("a.texte_search LIKE ?") }
+                for _ in searchTokens { allConds.append("a.texte_search LIKE ?") }
                 let textSql = """
                 SELECT a.id, a.code_id, c.titre, c.titre_court, a.num, COALESCE(a.etat, ''),
                        COALESCE(a.date_debut, ''), COALESCE(a.date_fin, ''), COALESCE(a.texte_plain, '')
@@ -844,10 +1110,10 @@ final class DatabaseManager {
                 if sqlite3_prepare_v2(db, textSql, -1, &stmt, nil) == SQLITE_OK {
                     var bindIdx: Int32 = 1
                     for p in baseParams { bindText(stmt, bindIdx, p); bindIdx += 1 }
-                    for t in tokens { bindText(stmt, bindIdx, "%\(t)%"); bindIdx += 1 }
+                    for t in searchTokens { bindText(stmt, bindIdx, "%\(t)%"); bindIdx += 1 }
                     sqlite3_bind_int(stmt, bindIdx, Int32(limit))
                     while sqlite3_step(stmt) == SQLITE_ROW {
-                        textMatches.append(parseSearchRow(stmt))
+                        textMatches.append(parseSearchRow(stmt, tokens: searchTokens))
                     }
                 }
                 sqlite3_finalize(stmt)
@@ -856,42 +1122,154 @@ final class DatabaseManager {
 
         let exactIds = Set(exactMatches.map(\.id))
         let dedupText = textMatches.filter { !exactIds.contains($0.id) }
-        return SearchResultSet(query: qRaw, exactMatches: exactMatches, textMatches: dedupText, tokens: tokens)
+        return SearchResultSet(
+            query: qRaw,
+            exactMatches: exactMatches,
+            textMatches: dedupText,
+            tokens: searchTokens,
+            sectionScopeTitle: (sectionId != nil && !(sectionId ?? "").isEmpty) ? sectionTitle : nil
+        )
     }
 
-    private func buildFtsQuery(raw: String, tokens: [String]) -> String? {
-        var parts: [String] = []
-        let pattern = "\"([^\"]+)\""
+    private func buildFtsQuery(raw: String, tokens: [String]) -> (query: String, positiveTokens: [String])? {
+        var positives: [String] = []
+        var positiveTerms: [String] = []
+        var negativeTerms: [String] = []
+
+        // 1. Extraire les expressions exactes entre guillemets
         var remainder = raw
-        if let regex = try? NSRegularExpression(pattern: pattern) {
+        if let regex = try? NSRegularExpression(pattern: "\"([^\"]+)\"") {
             let ns = raw as NSString
             let matches = regex.matches(in: raw, range: NSRange(location: 0, length: ns.length))
             for m in matches.reversed() {
                 let phrase = Self.normalizeSearch(ns.substring(with: m.range(at: 1)))
                 if !phrase.isEmpty {
-                    parts.insert("\"\(phrase)\"", at: 0)
+                    positiveTerms.insert("\"\(phrase)\"", at: 0)
+                    let pToks = phrase.split(separator: " ").map(String.init)
+                    positives.append(contentsOf: pToks)
                 }
                 remainder = (remainder as NSString).replacingCharacters(in: m.range, with: " ")
             }
         }
-        let extraTokens = Self.normalizeSearch(remainder)
-            .split(separator: " ")
-            .map(String.init)
-            .filter { !$0.isEmpty }
-        for t in extraTokens {
-            let safe = t.replacingOccurrences(of: "\"", with: "")
-            if !safe.isEmpty {
-                parts.append("\"\(safe)\"*")
+
+        // 2. Détecter les motifs NEAR/n (ex. "faute NEAR/5 dommage")
+        if let nearRegex = try? NSRegularExpression(pattern: #"(\S+)\s+NEAR/(\d{1,2})\s+(\S+)"#, options: [.caseInsensitive]) {
+            let ns = remainder as NSString
+            let matches = nearRegex.matches(in: remainder, range: NSRange(location: 0, length: ns.length))
+            for m in matches.reversed() {
+                let a = Self.normalizeSearch(ns.substring(with: m.range(at: 1))).replacingOccurrences(of: "\"", with: "")
+                let dist = max(1, min(30, Int(ns.substring(with: m.range(at: 2))) ?? 5))
+                let b = Self.normalizeSearch(ns.substring(with: m.range(at: 3))).replacingOccurrences(of: "\"", with: "")
+                if !a.isEmpty && !b.isEmpty {
+                    positiveTerms.insert("NEAR(\"\(a)\" \"\(b)\", \(dist))", at: 0)
+                    positives.append(a)
+                    positives.append(b)
+                }
+                remainder = (remainder as NSString).replacingCharacters(in: m.range, with: " ")
             }
         }
-        if parts.isEmpty {
-            parts = tokens.map { "\"\($0.replacingOccurrences(of: "\"", with: ""))\"*" }
+
+        // 3. Analyser les autres termes (supporte OR/OU et -exclusion)
+        let rawPieces = remainder
+            .components(separatedBy: .whitespacesAndNewlines)
+            .filter { !$0.isEmpty }
+
+        var pendingOp = "AND"
+        var exprParts: [String] = positiveTerms
+
+        for piece in rawPieces {
+            let upper = piece.uppercased()
+            if upper == "OR" || upper == "OU" {
+                pendingOp = "OR"
+                continue
+            }
+            if upper == "AND" || upper == "ET" {
+                pendingOp = "AND"
+                continue
+            }
+            if piece.hasPrefix("-") && piece.count >= 2 {
+                let negRaw = String(piece.dropFirst())
+                let negNorm = Self.normalizeSearch(negRaw).replacingOccurrences(of: "\"", with: "")
+                if !negNorm.isEmpty {
+                    negativeTerms.append("\"\(negNorm)\"*")
+                }
+                continue
+            }
+            let norm = Self.normalizeSearch(piece).replacingOccurrences(of: "\"", with: "")
+            guard !norm.isEmpty else { continue }
+            for sub in norm.split(separator: " ").map(String.init) where !sub.isEmpty {
+                let term = "\"\(sub)\"*"
+                positives.append(sub)
+                if exprParts.isEmpty {
+                    exprParts.append(term)
+                } else {
+                    exprParts.append("\(pendingOp) \(term)")
+                    pendingOp = "AND"
+                }
+            }
         }
-        return parts.isEmpty ? nil : parts.joined(separator: " AND ")
+
+        if exprParts.isEmpty {
+            let fallback = tokens.map { $0.replacingOccurrences(of: "\"", with: "") }.filter { !$0.isEmpty }
+            guard !fallback.isEmpty else { return nil }
+            positives = fallback
+            exprParts = [fallback.map { "\"\($0)\"*" }.joined(separator: " AND ")]
+        }
+
+        var query = exprParts.joined(separator: " ")
+        if !negativeTerms.isEmpty {
+            query += " " + negativeTerms.map { "NOT \($0)" }.joined(separator: " ")
+        }
+
+        var uniquePos: [String] = []
+        var seenPos = Set<String>()
+        for p in positives where !seenPos.contains(p) {
+            seenPos.insert(p)
+            uniquePos.append(p)
+        }
+        return (query, uniquePos)
     }
 
-    private func parseSearchRow(_ stmt: OpaquePointer?) -> SearchHit {
-        SearchHit(
+    private func extractContextualSnippet(from text: String, tokens: [String], windowRadius: Int = 110) -> String {
+        let collapsed = text
+            .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !collapsed.isEmpty else { return "" }
+        guard !tokens.isEmpty, collapsed.count > windowRadius * 2 else {
+            return String(collapsed.prefix(260))
+        }
+
+        let ns = collapsed as NSString
+        var bestRange: NSRange?
+        for tok in tokens where tok.count >= 2 {
+            let r = ns.range(of: tok, options: [.caseInsensitive, .diacriticInsensitive])
+            if r.location != NSNotFound {
+                bestRange = r
+                break
+            }
+        }
+
+        guard let match = bestRange else {
+            return String(collapsed.prefix(240)) + "…"
+        }
+
+        let startLoc = max(0, match.location - windowRadius)
+        let endLoc = min(ns.length, match.location + match.length + windowRadius)
+        var slice = ns.substring(with: NSRange(location: startLoc, length: endLoc - startLoc))
+        if startLoc > 0, let sp = slice.firstIndex(of: " ") {
+            slice = String(slice[slice.index(after: sp)...])
+        }
+        if endLoc < ns.length, let sp = slice.lastIndex(of: " ") {
+            slice = String(slice[..<sp])
+        }
+        let prefix = startLoc > 0 ? "… " : ""
+        let suffix = endLoc < ns.length ? " …" : ""
+        return "\(prefix)\(slice.trimmingCharacters(in: .whitespaces))\(suffix)"
+    }
+
+    private func parseSearchRow(_ stmt: OpaquePointer?, tokens: [String]) -> SearchHit {
+        let plain = colText(stmt, 8)
+        return SearchHit(
             id: colText(stmt, 0),
             codeId: colText(stmt, 1),
             codeTitre: colText(stmt, 2),
@@ -900,7 +1278,8 @@ final class DatabaseManager {
             etat: colText(stmt, 5),
             dateDebut: colText(stmt, 6),
             dateFin: colText(stmt, 7),
-            textePlain: colText(stmt, 8)
+            textePlain: plain,
+            snippet: extractContextualSnippet(from: plain, tokens: tokens)
         )
     }
 }

@@ -7,6 +7,7 @@ private final class ArticleViewModel: ObservableObject {
     @Published var newTagText: String = ""
     @Published var savedFlash: Bool = false
     @Published var showLiens: Bool = false
+    @Published var liensTab: Int = 0
     @Published var isNotesExpanded: Bool = false
     @Published var showHighlighterBar: Bool = false
     @Published var activeTool: HighlighterTool = .none
@@ -305,6 +306,11 @@ struct ArticleView: View {
                             .clipShape(RoundedRectangle(cornerRadius: LegiTheme.radius, style: .continuous))
                         }
 
+                        // Filiation / Concordance banner (ex-art. <-> nouvel art.)
+                        if !detail.filiations.isEmpty {
+                            filiationBanner
+                        }
+
                         // Proposition B Editorial Statutory Text Card (4pt radius + 4pt Bleu France Left Bar)
                         VStack(alignment: .leading, spacing: 0) {
                             if vm.showHighlighterBar {
@@ -354,8 +360,8 @@ struct ArticleView: View {
                                     onSelectionChanged: { sel in
                                         vm.currentSelection = sel
                                     },
-                                    onOpenArticleRef: { refNum, forceNewTab in
-                                        app.openArticleByNum(codeId: article.codeId, num: refNum, forceNewTab: forceNewTab)
+                                    onOpenArticleRef: { refNum, targetCodeId, forceNewTab in
+                                        app.openArticleReference(num: refNum, targetCodeId: targetCodeId, fallbackCodeId: article.codeId, forceNewTab: forceNewTab)
                                     }
                                 )
                                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -484,8 +490,8 @@ struct ArticleView: View {
                         notesCard
                             .id("notes-anchor")
 
-                        // Collapsible Card 2: Liens législatifs
-                        if !detail.liens.isEmpty {
+                        // Collapsible Card 2: Liens législatifs & Rétroliens
+                        if !detail.liens.isEmpty || !detail.backlinks.isEmpty {
                             liensCard
                                 .id("liens-anchor")
                         }
@@ -615,6 +621,74 @@ struct ArticleView: View {
         .background(LegiTheme.surface(scheme))
     }
 
+    // MARK: - Filiation Banner (ex-art. <-> nouvel art.)
+
+    @ViewBuilder
+    private var filiationBanner: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(detail.filiations) { item in
+                HStack(spacing: 8) {
+                    Image(systemName: "arrow.triangle.branch")
+                        .font(.system(size: app.fsz(11.5), weight: .bold))
+                        .foregroundColor(LegiTheme.accent(scheme))
+
+                    Text(item.badgeLabel.uppercased())
+                        .font(.system(size: app.fsz(9.5), weight: .bold))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(LegiTheme.accent(scheme).opacity(0.14))
+                        .foregroundColor(LegiTheme.accent(scheme))
+                        .clipShape(RoundedRectangle(cornerRadius: LegiTheme.badgeRadius, style: .continuous))
+
+                    Text("Art. \(item.targetNum)\(item.targetCodeCourt.isEmpty ? "" : " (\(item.targetCodeCourt))")")
+                        .font(.system(size: app.fsz(12.5), weight: .bold))
+                        .foregroundColor(LegiTheme.accent(scheme))
+
+                    if !item.note.isEmpty {
+                        Text("— \(item.note)")
+                            .font(.system(size: app.fsz(12)))
+                            .foregroundColor(.secondary)
+                            .lineLimit(1)
+                    }
+
+                    Spacer(minLength: 6)
+
+                    Button("Ouvrir") {
+                        if let tid = item.targetArticleId {
+                            app.openArticle(id: tid, forceNewTab: AppState.isCommandClick)
+                        } else {
+                            app.openArticleReference(num: item.targetNum, targetCodeId: item.targetCodeId, fallbackCodeId: article.codeId, forceNewTab: AppState.isCommandClick)
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+
+                    Button("Côte à côte") {
+                        if let tid = item.targetArticleId {
+                            app.openInSplitView(articleId: tid)
+                        } else {
+                            app.openInSplitView(codeId: item.targetCodeId, num: item.targetNum)
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                }
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(LegiTheme.accentSoft(scheme))
+        .overlay(alignment: .leading) {
+            Rectangle().fill(LegiTheme.accent(scheme)).frame(width: 3)
+        }
+        .overlay(
+            RoundedRectangle(cornerRadius: LegiTheme.radius, style: .continuous)
+                .stroke(LegiTheme.accent(scheme).opacity(0.28), lineWidth: 1)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: LegiTheme.radius, style: .continuous))
+    }
+
     // MARK: - Collapsible Card 1: Notes & Jurisprudences
 
     @ViewBuilder
@@ -622,6 +696,11 @@ struct ArticleView: View {
         if let note = vm.draftNote {
             let hasTextNote = !note.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             let hasPaperRef = !note.paperRef.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            let anachronismCount = note.jurisprudences.filter { jp in
+                if case .anteriorToVersion = DallozParser.evaluateChronology(ref: jp.ref, article: article) { return true }
+                if case .posteriorToVersion = DallozParser.evaluateChronology(ref: jp.ref, article: article) { return true }
+                return false
+            }.count
 
             VStack(alignment: .leading, spacing: vm.isNotesExpanded ? 14 : 0) {
                 Button {
@@ -636,17 +715,31 @@ struct ArticleView: View {
                             .frame(width: 14)
 
                         Text("Mes notes & jurisprudences")
-                            .font(.system(size: 14, weight: .bold))
+                            .font(.system(size: app.fsz(14), weight: .bold))
                             .foregroundColor(.primary)
 
                         if note.jurisprudences.count > 0 {
                             Text("\(note.jurisprudences.count) arrêt(s)")
-                                .font(.system(size: 11, weight: .bold))
+                                .font(.system(size: app.fsz(11), weight: .bold))
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 2)
                                 .background(LegiTheme.accentSoft(scheme))
                                 .foregroundColor(LegiTheme.accent(scheme))
                                 .clipShape(RoundedRectangle(cornerRadius: LegiTheme.badgeRadius, style: .continuous))
+                        }
+
+                        if anachronismCount > 0 {
+                            HStack(spacing: 3) {
+                                Image(systemName: "exclamationmark.triangle.fill")
+                                    .font(.system(size: app.fsz(9.5)))
+                                Text("\(anachronismCount) décalage(s)")
+                                    .font(.system(size: app.fsz(11), weight: .bold))
+                            }
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(Color.orange.opacity(scheme == .dark ? 0.24 : 0.16))
+                            .foregroundColor(scheme == .dark ? .orange : Color(red: 0.72, green: 0.32, blue: 0.0))
+                            .clipShape(RoundedRectangle(cornerRadius: LegiTheme.badgeRadius, style: .continuous))
                         }
 
                         if hasTextNote {
@@ -766,15 +859,21 @@ struct ArticleView: View {
                                 .foregroundColor(.secondary)
                         } else {
                             ForEach(note.jurisprudences) { jp in
+                                let chrono = DallozParser.evaluateChronology(ref: jp.ref, article: article)
                                 HStack(alignment: .top, spacing: 10) {
-                                    VStack(alignment: .leading, spacing: 3) {
+                                    VStack(alignment: .leading, spacing: 4) {
                                         Text(jp.ref)
-                                            .font(.system(size: 13, weight: .bold))
+                                            .font(.system(size: app.fsz(13), weight: .bold))
                                             .foregroundColor(LegiTheme.accent(scheme))
                                             .textSelection(.enabled)
+
+                                        if let chrono = chrono {
+                                            jurisprudenceChronologyBadge(chrono)
+                                        }
+
                                         if !jp.summary.isEmpty {
                                             Text(jp.summary)
-                                                .font(.system(size: 12.5))
+                                                .font(.system(size: app.fsz(12.5)))
                                                 .foregroundColor(.secondary)
                                                 .textSelection(.enabled)
                                         }
@@ -856,10 +955,107 @@ struct ArticleView: View {
         }
     }
 
-    // MARK: - Collapsible Card 2: Liens législatifs (Unified identical style)
+    // MARK: - Jurisprudence Chronology Badge (Anachronism Detector)
+
+    @ViewBuilder
+    private func jurisprudenceChronologyBadge(_ status: DallozParser.JurisprudenceChronologyStatus) -> some View {
+        switch status {
+        case .contemporary(let date):
+            HStack(spacing: 4) {
+                Circle()
+                    .fill(LegiTheme.vigueurFg(scheme))
+                    .frame(width: 5.5, height: 5.5)
+                Text("Contemporain (\(date.displayFr))")
+                    .font(.system(size: app.fsz(10.5), weight: .semibold))
+                    .foregroundColor(LegiTheme.vigueurFg(scheme))
+            }
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(LegiTheme.vigueurBg(scheme))
+            .clipShape(RoundedRectangle(cornerRadius: LegiTheme.badgeRadius, style: .continuous))
+
+        case .anteriorToVersion(let date, let artStart):
+            HStack(spacing: 6) {
+                HStack(spacing: 3) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: app.fsz(9.5)))
+                    Text("Antérieur à cette version (arrêt : \(date.displayFr), texte depuis \(LegiFormatters.formatDateFr(artStart)))")
+                        .font(.system(size: app.fsz(10.5), weight: .semibold))
+                }
+                .foregroundColor(scheme == .dark ? .orange : Color(red: 0.72, green: 0.32, blue: 0.0))
+
+                if date.isExactDay {
+                    Button("Voir au \(date.displayFr)") {
+                        app.applyIsoDate(date.isoDate)
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: app.fsz(10.5), weight: .bold))
+                    .foregroundColor(LegiTheme.accent(scheme))
+                } else {
+                    Button("Voir en \(date.year)") {
+                        app.applyIsoDate(date.isoDate)
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: app.fsz(10.5), weight: .bold))
+                    .foregroundColor(LegiTheme.accent(scheme))
+                }
+            }
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2.5)
+            .background(Color.orange.opacity(scheme == .dark ? 0.22 : 0.14))
+            .clipShape(RoundedRectangle(cornerRadius: LegiTheme.badgeRadius, style: .continuous))
+
+        case .posteriorToVersion(let date, let artEnd):
+            HStack(spacing: 6) {
+                HStack(spacing: 3) {
+                    Image(systemName: "clock.arrow.circlepath")
+                        .font(.system(size: app.fsz(9.5)))
+                    Text("Postérieur à cette version (arrêt : \(date.displayFr), fin le \(LegiFormatters.formatDateFr(artEnd)))")
+                        .font(.system(size: app.fsz(10.5), weight: .semibold))
+                }
+                .foregroundColor(scheme == .dark ? .orange : Color(red: 0.72, green: 0.32, blue: 0.0))
+
+                if let vig = currentVigueur {
+                    Button("Version en vigueur") {
+                        app.openArticle(id: vig.id, skipTab: true)
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: app.fsz(10.5), weight: .bold))
+                    .foregroundColor(LegiTheme.accent(scheme))
+                }
+            }
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2.5)
+            .background(Color.orange.opacity(scheme == .dark ? 0.22 : 0.14))
+            .clipShape(RoundedRectangle(cornerRadius: LegiTheme.badgeRadius, style: .continuous))
+
+        case .articleAbrogatedAfter(let date, let artEnd):
+            HStack(spacing: 6) {
+                Image(systemName: "info.circle.fill")
+                    .font(.system(size: app.fsz(9.5)))
+                Text("Version modifiée/abrogée le \(LegiFormatters.formatDateFr(artEnd)) (arrêt : \(date.displayFr))")
+                    .font(.system(size: app.fsz(10.5), weight: .semibold))
+            }
+            .foregroundColor(.secondary)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(LegiTheme.canvas(scheme))
+            .overlay(
+                RoundedRectangle(cornerRadius: LegiTheme.badgeRadius, style: .continuous)
+                    .stroke(LegiTheme.border(scheme), lineWidth: 1)
+            )
+            .clipShape(RoundedRectangle(cornerRadius: LegiTheme.badgeRadius, style: .continuous))
+        }
+    }
+
+    // MARK: - Collapsible Card 2: Liens législatifs & Rétroliens (« Cité par… »)
 
     @ViewBuilder
     private var liensCard: some View {
+        let hasOutgoing = !detail.liens.isEmpty
+        let hasBacklinks = !detail.backlinks.isEmpty
+        let activeTab = (hasOutgoing && hasBacklinks) ? vm.liensTab : (hasOutgoing ? 0 : 1)
+
         VStack(alignment: .leading, spacing: vm.showLiens ? 14 : 0) {
             Button {
                 withAnimation(.easeInOut(duration: 0.18)) {
@@ -873,21 +1069,33 @@ struct ArticleView: View {
                         .frame(width: 14)
 
                     Text("Liens relatifs à cet article")
-                        .font(.system(size: 14, weight: .bold))
+                        .font(.system(size: app.fsz(14), weight: .bold))
                         .foregroundColor(.primary)
 
-                    Text("\(detail.liens.count) lien(s)")
-                        .font(.system(size: 11, weight: .bold))
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2)
-                        .background(LegiTheme.accentSoft(scheme))
-                        .foregroundColor(LegiTheme.accent(scheme))
-                        .clipShape(RoundedRectangle(cornerRadius: LegiTheme.badgeRadius, style: .continuous))
+                    if hasOutgoing {
+                        Text("\(detail.liens.count) lien(s)")
+                            .font(.system(size: app.fsz(11), weight: .bold))
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(LegiTheme.accentSoft(scheme))
+                            .foregroundColor(LegiTheme.accent(scheme))
+                            .clipShape(RoundedRectangle(cornerRadius: LegiTheme.badgeRadius, style: .continuous))
+                    }
+
+                    if hasBacklinks {
+                        Text("\(detail.backlinks.count) cité par")
+                            .font(.system(size: app.fsz(11), weight: .bold))
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(LegiTheme.vigueurBg(scheme))
+                            .foregroundColor(LegiTheme.vigueurFg(scheme))
+                            .clipShape(RoundedRectangle(cornerRadius: LegiTheme.badgeRadius, style: .continuous))
+                    }
 
                     Spacer()
 
                     Text(vm.showLiens ? "Replier" : "Déplier")
-                        .font(.system(size: 11.5, weight: .medium))
+                        .font(.system(size: app.fsz(11.5), weight: .medium))
                         .foregroundColor(.secondary)
                 }
                 .contentShape(Rectangle())
@@ -895,21 +1103,149 @@ struct ArticleView: View {
             .buttonStyle(.plain)
 
             if vm.showLiens {
-                VStack(alignment: .leading, spacing: 8) {
-                    ForEach(detail.liens) { lien in
-                        HStack(alignment: .top, spacing: 10) {
-                            Text(lien.typeLien.isEmpty ? "LIEN" : lien.typeLien)
-                                .font(.system(size: 11, weight: .bold))
-                                .foregroundColor(LegiTheme.accent(scheme))
-                                .frame(width: 108, alignment: .leading)
-                            Text(lien.libelle.isEmpty ? lien.cibleId : lien.libelle)
-                                .font(.system(size: 12.5))
-                                .foregroundColor(.secondary)
-                                .textSelection(.enabled)
-                            Spacer(minLength: 0)
+                if hasOutgoing && hasBacklinks {
+                    Picker("", selection: $vm.liensTab) {
+                        Text("Liens officiels (\(detail.liens.count))").tag(0)
+                        Text("Cité par… (\(detail.backlinks.count))").tag(1)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(maxWidth: 360)
+                }
+
+                if activeTab == 0 {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(detail.liens) { lien in
+                            let canOpenLocal = lien.resolvedArticleId != nil || (lien.resolvedCodeId != nil && !lien.cibleNum.isEmpty)
+                            HStack(alignment: .top, spacing: 10) {
+                                Text(lien.typeLien.isEmpty ? "LIEN" : lien.typeLien)
+                                    .font(.system(size: app.fsz(11), weight: .bold))
+                                    .foregroundColor(LegiTheme.accent(scheme))
+                                    .frame(width: 112, alignment: .leading)
+
+                                VStack(alignment: .leading, spacing: 2) {
+                                    HStack(spacing: 6) {
+                                        if let court = lien.resolvedCodeCourt, !court.isEmpty {
+                                            Text(court)
+                                                .font(.system(size: app.fsz(9.5), weight: .bold))
+                                                .padding(.horizontal, 5)
+                                                .padding(.vertical, 1)
+                                                .background(LegiTheme.accentSoft(scheme))
+                                                .foregroundColor(LegiTheme.accent(scheme))
+                                                .clipShape(RoundedRectangle(cornerRadius: LegiTheme.badgeRadius, style: .continuous))
+                                        }
+
+                                        if canOpenLocal {
+                                            Button {
+                                                openLien(lien, forceNewTab: AppState.isCommandClick)
+                                            } label: {
+                                                Text(lien.libelle.isEmpty ? (lien.cibleNum.isEmpty ? lien.cibleId : "Article \(lien.cibleNum)") : lien.libelle)
+                                                    .font(.system(size: app.fsz(12.5), weight: .medium))
+                                                    .foregroundColor(LegiTheme.accent(scheme))
+                                                    .multilineTextAlignment(.leading)
+                                                    .underline()
+                                            }
+                                            .buttonStyle(.plain)
+                                            .contextMenu {
+                                                Button("Ouvrir dans un nouvel onglet") {
+                                                    openLien(lien, forceNewTab: true)
+                                                }
+                                                Button("Ouvrir côte à côte") {
+                                                    openLienInSplit(lien)
+                                                }
+                                            }
+                                        } else {
+                                            Text(lien.libelle.isEmpty ? lien.cibleId : lien.libelle)
+                                                .font(.system(size: app.fsz(12.5)))
+                                                .foregroundColor(.secondary)
+                                                .textSelection(.enabled)
+                                        }
+                                    }
+                                }
+
+                                Spacer(minLength: 4)
+
+                                if canOpenLocal {
+                                    Button {
+                                        openLienInSplit(lien)
+                                    } label: {
+                                        Image(systemName: "rectangle.split.2x1")
+                                            .font(.system(size: app.fsz(10.5)))
+                                            .foregroundColor(.secondary)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .help("Ouvrir côte à côte")
+                                } else if let extURL = ExternalLegalLinks.legifranceURL(articleId: lien.cibleId) {
+                                    Button {
+                                        NSWorkspace.shared.open(extURL)
+                                    } label: {
+                                        Image(systemName: "arrow.up.right.square")
+                                            .font(.system(size: app.fsz(11)))
+                                            .foregroundColor(.secondary)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .help("Ouvrir sur Légifrance")
+                                }
+                            }
+                            if lien.id != detail.liens.last?.id {
+                                Divider()
+                            }
                         }
-                        if lien.id != detail.liens.last?.id {
-                            Divider()
+                    }
+                } else {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(detail.backlinks) { bl in
+                            HStack(spacing: 8) {
+                                Text(bl.codeCourt)
+                                    .font(.system(size: app.fsz(10), weight: .bold))
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1.5)
+                                    .background(LegiTheme.accentSoft(scheme))
+                                    .foregroundColor(LegiTheme.accent(scheme))
+                                    .clipShape(RoundedRectangle(cornerRadius: LegiTheme.badgeRadius, style: .continuous))
+
+                                Button {
+                                    app.openArticle(id: bl.id, forceNewTab: AppState.isCommandClick)
+                                } label: {
+                                    Text("Article \(bl.num)")
+                                        .font(.system(size: app.fsz(12.5), weight: .bold))
+                                        .foregroundColor(LegiTheme.accent(scheme))
+                                }
+                                .buttonStyle(.plain)
+
+                                StatusBadgeView(etat: bl.etat)
+
+                                if !bl.typeLien.isEmpty {
+                                    Text(bl.typeLien)
+                                        .font(.system(size: app.fsz(10.5)))
+                                        .foregroundColor(.secondary)
+                                }
+
+                                Spacer()
+
+                                Button {
+                                    app.openInSplitView(articleId: bl.id)
+                                } label: {
+                                    Image(systemName: "rectangle.split.2x1")
+                                        .font(.system(size: app.fsz(10.5)))
+                                        .foregroundColor(.secondary)
+                                }
+                                .buttonStyle(.plain)
+                                .help("Ouvrir côte à côte")
+                            }
+                            .padding(.vertical, 4)
+                            .contentShape(Rectangle())
+                            .contextMenu {
+                                Button("Ouvrir dans un nouvel onglet") {
+                                    app.openArticle(id: bl.id, forceNewTab: true)
+                                }
+                                Button("Ouvrir côte à côte") {
+                                    app.openInSplitView(articleId: bl.id)
+                                }
+                            }
+                            if bl.id != detail.backlinks.last?.id {
+                                Divider()
+                            }
                         }
                     }
                 }
@@ -923,6 +1259,22 @@ struct ArticleView: View {
                 .stroke(LegiTheme.border(scheme), lineWidth: 1)
         )
         .clipShape(RoundedRectangle(cornerRadius: LegiTheme.radius, style: .continuous))
+    }
+
+    private func openLien(_ lien: ArticleLien, forceNewTab: Bool) {
+        if let artId = lien.resolvedArticleId {
+            app.openArticle(id: artId, forceNewTab: forceNewTab)
+        } else if let cid = lien.resolvedCodeId, !lien.cibleNum.isEmpty {
+            app.openArticleReference(num: lien.cibleNum, targetCodeId: cid, fallbackCodeId: article.codeId, forceNewTab: forceNewTab)
+        }
+    }
+
+    private func openLienInSplit(_ lien: ArticleLien) {
+        if let artId = lien.resolvedArticleId {
+            app.openInSplitView(articleId: artId)
+        } else if let cid = lien.resolvedCodeId, !lien.cibleNum.isEmpty {
+            app.openInSplitView(codeId: cid, num: lien.cibleNum)
+        }
     }
 
     private func loadDraftNote() {

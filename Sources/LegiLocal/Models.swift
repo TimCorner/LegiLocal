@@ -89,6 +89,21 @@ struct ArticleLien: Identifiable, Hashable {
     let libelle: String
     let cibleId: String
     let dateSigna: String
+    var sens: String = ""
+    var cibleCid: String = ""
+    var cibleNum: String = ""
+    var resolvedArticleId: String? = nil
+    var resolvedCodeId: String? = nil
+    var resolvedCodeCourt: String? = nil
+}
+
+struct ArticleBacklink: Identifiable, Hashable {
+    let id: String
+    let codeId: String
+    let codeCourt: String
+    let num: String
+    let etat: String
+    let typeLien: String
 }
 
 struct ArticleDetail: Equatable {
@@ -99,6 +114,8 @@ struct ArticleDetail: Equatable {
     let liens: [ArticleLien]
     let prevArticle: AdjacentArticle?
     let nextArticle: AdjacentArticle?
+    var backlinks: [ArticleBacklink] = []
+    var filiations: [ArticleFiliationItem] = []
 }
 
 struct AdjacentArticle: Identifiable, Equatable {
@@ -124,6 +141,7 @@ struct SearchHit: Identifiable, Hashable {
     let dateDebut: String
     let dateFin: String
     let textePlain: String
+    var snippet: String = ""
 }
 
 struct SearchResultSet: Equatable {
@@ -131,6 +149,7 @@ struct SearchResultSet: Equatable {
     let exactMatches: [SearchHit]
     let textMatches: [SearchHit]
     let tokens: [String]
+    var sectionScopeTitle: String? = nil
 }
 
 struct CodeStats: Identifiable, Equatable {

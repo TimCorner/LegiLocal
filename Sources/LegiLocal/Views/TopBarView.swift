@@ -626,9 +626,18 @@ private struct SearchPopoverContent: View {
                 }
             }
 
+            if let scope = app.activeSectionScope {
+                Toggle(isOn: $app.searchInCurrentSectionOnly) {
+                    Text("Limiter au chapitre courant : « \(scope.title) »")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .lineLimit(1)
+                }
+                .toggleStyle(.checkbox)
+            }
+
             HStack {
-                Text("Entrée pour lancer · Hors ligne")
-                    .font(.system(size: 11))
+                Text("\"phrase\" · OR · -exclu · NEAR/5")
+                    .font(.system(size: 10.5, design: .monospaced))
                     .foregroundColor(.secondary)
                 Spacer()
                 Button("Rechercher") {
